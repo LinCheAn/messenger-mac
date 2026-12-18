@@ -1,35 +1,122 @@
-# Messenger for macOS（自製版）
+<p align="center">
+  <img src="assets/banner.png" alt="Messenger for macOS" width="100%">
+</p>
 
-把 facebook.com/messages 包成原生 Mac App：多帳號、系統通知、Dock 未讀數、關掉視窗仍在背景收訊息。需要 macOS 14 以上。
+<p align="center">
+  <strong>工作和私人帳號同時在線，從 Mac 的通知直接回到對話。</strong>
+</p>
 
-## 建置
-1. 需要 Xcode Command Line Tools：`xcode-select --install`
-2. 在這個資料夾執行 `./build.sh`
-3. 安裝：`cp -R build/Messenger.app /Applications/`
+<p align="center">
+  <a href="#安裝">安裝</a> ·
+  <a href="#帳號與通知">帳號與通知</a> ·
+  <a href="#快捷鍵">快捷鍵</a> ·
+  <a href="#常見問題">常見問題</a> ·
+  <a href="#開發與測試">開發與測試</a>
+</p>
 
-第一次開啟會要你登入 Facebook 和允許通知。
+Messenger for macOS 把 [Facebook 訊息](https://www.facebook.com/messages/) 放進獨立的 Mac 視窗。按下 <kbd>⌘ W</kbd> 就能收起視窗，繼續在背景接收訊息。想看看哪個帳號有新訊息，打開「帳號」選單就能分別查看，Dock 則顯示未讀總數。
 
-## 功能
-- 多帳號：選單列「帳號」→「新增帳號…」，每個帳號的登入資料各自獨立、同時在線；⌥⌘1、⌥⌘2… 切換，所有帳號的通知都會收到（通知副標題會顯示是哪個帳號）
-- 網頁通知 → macOS 通知（附對方大頭貼），點通知會切到對應帳號，網頁仍保留點擊事件或提供有效對話網址時可開啟聊天
-- Dock 圖示顯示未讀數
-- ⌘W 只是隱藏視窗，App 繼續在背景收訊息；⌘Q 才是真的結束
-- 精簡介面：隱藏 Facebook 頂部列（App 選單可開關）
-- 外部連結用預設瀏覽器開、下載存到「下載項目」、支援視訊通話
-- ⌘R 重新載入、⌘= / ⌘- / ⌘0 縮放、⌘⇧H 回聊天首頁
+這是以 Swift、AppKit 和 WebKit 開發的非官方專案，與 Meta 無隸屬關係。聊天與登入由 Facebook 網頁提供。
 
-## 注意
-- 如果沒有通知：先用 App 選單的「傳送測試通知」確認系統通知有開，再到 Facebook 的訊息設定確認桌面通知是開啟的。
-- 未讀數讀自網頁標題的「(N)」，Facebook 可能把一般通知也算進去。
-- 每次重新 build 簽章都會改變，macOS 可能會再問一次通知或相機權限。
-- 想開機自動啟動：系統設定 → 一般 → 登入項目，加入 Messenger。
+## 安裝
 
-## 隱私與背景通知
-- 診斷紀錄存放在 `~/Library/Logs/Messenger/events.log`，只記錄啟動、權限與通知狀態。舊版的 `debug.log` 可能包含私人訊息，新版不會讀取或刪除它。
-- 網頁通知限指定 Facebook 和 Messenger HTTPS 主頁面。通話使用 WebKit 的相機與麥克風權限提示，其他來源或嵌入頁面可能無法通話。
-- 網頁通知優先，標題與未讀數備援會等待約兩秒。大頭貼僅接受指定來源，下載逾時會改送純文字。備援通知沒有聊天連結。
-- 標題變動會立即更新未讀數，另每 5 秒核對一次。一般通知數會在標題變動時與每 15 秒檢查。Facebook 改版、網頁語言和背景節流仍可能影響準確度。
-- 為維持背景收訊，仍使用一項非公開 WebKit 偏好設定，系統更新後可能失效。
+需要 **macOS 14 或以上版本**及 **Xcode Command Line Tools**。如果還沒裝過開發工具，請先在「終端機」執行 `xcode-select --install`，等安裝完成後再繼續。
 
-## 測試
-執行 `./test.sh` 測試來源限制、聊天路徑、未讀加總、備援通知和 JavaScript 點擊事件。實機驗證時可用兩個帳號測試背景收訊、切換帳號、移除有未讀的帳號和視訊通話。
+### 1. 取得原始碼並建置
+
+```bash
+git clone https://github.com/LinCheAn/messenger-mac.git
+cd messenger-mac
+./build.sh
+open build
+```
+
+如果已經下載專案，直接在專案目錄執行最後兩行即可。每次建置都會清空並重建 `build/`。
+
+### 2. 把 App 放到「應用程式」
+
+在 Finder 開啟的資料夾中，把 `Messenger.app` 拖到「應用程式」。更新舊版時，請先按 <kbd>⌘ Q</kbd> 結束 Messenger，再替換 App。建置腳本使用本機簽章，更新後 macOS 可能會再次詢問權限。
+
+### 3. 登入並測試通知
+
+開啟 Messenger，登入 Facebook 並允許 macOS 通知。從選單列選擇 **Messenger → 傳送測試通知**，確認能收到「通知運作正常 ✓」。
+
+## 帳號與通知
+
+| 想做什麼 | 操作方式 |
+| --- | --- |
+| 同時使用兩個帳號 | 選擇「帳號 → 新增帳號…」，取名為「工作」或「私人」，再登入另一個 Facebook 帳號。每個帳號各自保存登入資料。 |
+| 辨認訊息來自哪個帳號 | 有多個帳號時，通知副標題會顯示帳號名稱。點一下通知即可切換帳號。 |
+| 只看聊天內容 | 預設會隱藏 Facebook 頂部列。需要用到它時，取消勾選「Messenger → 精簡介面」。 |
+| 登出或移除帳號 | 「登出」會清除登入資料並保留帳號位置。「移除」也會從選單刪除該項目，至少會保留一個帳號位置。 |
+
+一般外部連結會交給預設瀏覽器開啟，下載的附件會存到「下載項目」。視訊或語音通話需要相機或麥克風權限，請依提示允許。
+
+## 快捷鍵
+
+| 快捷鍵 | 功能 |
+| --- | --- |
+| <kbd>⌥ ⌘ 1</kbd> 至 <kbd>⌥ ⌘ 9</kbd> | 依選單順序切換前九個帳號 |
+| <kbd>⌘ 1</kbd> | 叫回主視窗 |
+| <kbd>⇧ ⌘ H</kbd> | 回到聊天首頁 |
+| <kbd>⌘ R</kbd> | 重新載入目前帳號的頁面 |
+| <kbd>⌘ =</kbd> / <kbd>⌘ -</kbd> / <kbd>⌘ 0</kbd> | 放大、縮小、恢復原始大小，套用到所有帳號 |
+| <kbd>⌘ W</kbd> | 隱藏主視窗，保留背景收訊 |
+| <kbd>⌘ Q</kbd> | 結束 App，停止背景收訊 |
+
+## 常見問題
+
+<details>
+<summary><strong>測試通知和聊天通知都收不到，該從哪裡檢查？</strong></summary>
+
+先執行「Messenger → 傳送測試通知」。
+
+- **測試通知也沒出現**：到「系統設定 → 通知 → Messenger」確認允許通知，並檢查專注模式。
+- **只有聊天通知沒出現**：檢查 Facebook 訊息設定中的桌面通知，然後按 <kbd>⌘ W</kbd> 收起視窗再測試。當你正在使用該帳號的主視窗時，App 會略過這個帳號的聊天通知。
+
+需要進一步排查時，可從「Messenger → 打開診斷紀錄」查看通知權限與送出狀態。
+
+</details>
+
+<details>
+<summary><strong>為什麼點通知有時只會切換帳號？</strong></summary>
+
+網頁提供的通知通常能透過原本的點擊事件開啟對話。重新整理後，若事件已失效，App 會嘗試使用通知提供的有效聊天網址。
+
+如果網頁沒有送出通知，App 會等待約兩秒，再依標題或未讀數變化補發提醒。這類提醒沒有聊天室連結。若經常收到重複提醒，可以取消勾選「Messenger → 未讀數增加時補發通知」。
+
+</details>
+
+<details>
+<summary><strong>Dock 數字為什麼和聊天室不一致？</strong></summary>
+
+App 從網頁標題讀取數字，再扣除能辨識的一般 Facebook 通知。頁面語言、網頁改版或背景更新延遲都可能影響結果。可以先切換到該帳號，按 <kbd>⌘ R</kbd> 重新載入。
+
+</details>
+
+<details>
+<summary><strong>如何在登入 Mac 後自動啟動？</strong></summary>
+
+在「系統設定 → 一般」中找到「登入項目」，將「應用程式」裡的 Messenger 加入登入時開啟的清單。
+
+</details>
+
+## 隱私與權限
+
+- **診斷紀錄**存放在 `~/Library/Logs/Messenger/events.log`，記錄啟動、權限與通知狀態，不寫入帳號名稱或訊息內文。舊版的 `debug.log` 可能仍含私人訊息，新版不會讀取或刪除它。回報問題時請勿直接上傳舊紀錄。
+- **網頁通知**只接受指定 Facebook 與 Messenger 網域的 HTTPS 主頁面。大頭貼只從限定來源下載，逾時就改送純文字通知。
+- **影音權限**由 WebKit 提示。嵌入頁面或未列入允許清單的網域可能無法使用通話功能。
+
+## 開發與測試
+
+在專案根目錄執行 `./test.sh`，即可測試網頁來源、聊天網址、未讀加總、通知去重與 JavaScript 點擊事件。實際背景收訊和通話仍需登入後驗證。
+
+| 檔案 | 用途 |
+| --- | --- |
+| [main.swift](Sources/main.swift) | 視窗、帳號、選單、通知與 Dock 徽章 |
+| [Scripts.swift](Sources/Scripts.swift) | 網頁通知、標題監聽與精簡介面 |
+| [Policy.swift](Sources/Policy.swift) | 來源驗證、聊天網址與補發通知規則 |
+| [Avatar.swift](Sources/Avatar.swift) | 通知大頭貼下載與附件處理 |
+| [Tests/main.swift](Tests/main.swift) | 自動化測試 |
+
+標題改變時會立即更新未讀數，另每 5 秒核對一次。一般通知數會在標題變動時及每 15 秒檢查。為維持背景收訊，專案仍使用一項非公開的 WebKit 偏好設定，更新 macOS 後可能失效。
