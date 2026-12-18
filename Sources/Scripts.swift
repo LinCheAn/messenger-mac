@@ -76,7 +76,51 @@ let bridgeJS = """
     readBell();
     window.webkit.messageHandlers.title.postMessage(lastTitle);
   };
+  // Keep previews in page memory only. Ignore timestamps, initial hydration and scroll-in history.
+  const rows = new Map();
+  let readyAt = 0, timer;
+  const scan = () => {
+    timer = null;
+    const links = document.querySelectorAll('a[href*="/messages/t/"],a[href*="/messages/e2ee/t/"]');
+    if (!links.length) return;
+    const initial = !readyAt;
+    if (initial) readyAt = Date.now() + 2500;
+    let position = 0;
+    for (const link of links) {
+      const url = new URL(link.href, location.href);
+      if (url.origin !== location.origin || !/^\\/messages\\/(?:e2ee\\/)?t\\/\\d{1,32}\\/?$/.test(url.pathname)) continue;
+      const row = link.closest('[role="row"],[role="listitem"]') || link;
+      const labels = [row, ...row.querySelectorAll('[aria-label]')].map(x => x.getAttribute('aria-label') || '');
+      if (labels.some(s => /已關閉通知|已靜音|notifications off|muted/i.test(s))) continue;
+      const unread = labels.some(s => /未讀|\\bunread\\b/i.test(s)) ||
+        [...row.querySelectorAll('span[dir="auto"]')].some(x => Number(getComputedStyle(x).fontWeight) >= 600 &&
+          (x.parentElement?.closest('a') === link) && x !== row.querySelector('span[dir="auto"]'));
+      const clean = row.cloneNode(true);
+      clean.querySelectorAll('time,abbr,[data-visualcompletion="ignore-dynamic"]').forEach(x => x.remove());
+      const preview = clean.textContent.trim().replace(/(?:[·•]\\s*)?(?:剛剛|現在|now|\\d+\\s*(?:分鐘|小時|天|週|秒|[smhdw])(?:前)?)$/i,'').trim();
+      const key = url.pathname.replace(/\\/$/,'');
+      const prev = rows.get(key);
+      const changed = prev ? (!prev.unread || prev.preview !== preview) : (position === 0 && Date.now() >= readyAt);
+      if (!initial && unread && changed && preview && !/(?:你|You)[:：]/i.test(preview)) {
+        const name = row.querySelector('span[dir="auto"],strong,bdi')?.textContent?.trim() || '';
+        const snippet = name && preview.startsWith(name)
+          ? preview.slice(name.length).replace(/^[\\s·•]+/,'').trim() : '';
+        window.webkit.messageHandlers.row.postMessage({url:url.origin + url.pathname,
+          name:name.slice(0,100), snippet:snippet.slice(0,500)});
+      }
+      rows.set(key,{unread,preview});
+      position++;
+    }
+    while (rows.size > 500) rows.delete(rows.keys().next().value);
+  };
+  const watchRows = () => {
+    scan();
+    new MutationObserver(() => {
+      if (timer == null) timer = setTimeout(scan, 250);
+    }).observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['aria-label','href']});
+  };
   const start = () => {
+    watchRows();
     update();
     new MutationObserver(update).observe(document.head || document.documentElement,
       { subtree: true, childList: true, characterData: true });

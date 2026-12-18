@@ -51,6 +51,7 @@ final class Session {
     var unread = 0
     var lastNumberedTitleAt = Date.distantPast
     var fallback = Fallback()
+    var previews = Fallback()
     var signingOut = false
     var latest: [String: UUID] = [:]
     var lastTitle = ""
@@ -103,6 +104,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         get { defaults.object(forKey: "fallbackNotify") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "fallbackNotify") }
     }
+    var previewMode: PreviewMode {
+        get { PreviewMode(rawValue: defaults.integer(forKey: "notificationPreview")) ?? .hidden }
+        set { defaults.set(newValue.rawValue, forKey: "notificationPreview") }
+    }
     var zoom: Double {
         get { defaults.object(forKey: "zoom") as? Double ?? 1.0 }
         set { defaults.set(newValue, forKey: "zoom") }
@@ -154,6 +159,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         for p in profiles { sessions[p.id] = makeSession(p) }
         let start = sessions[currentProfileId] != nil ? currentProfileId : profiles[0].id
         switchTo(start)
+        if CommandLine.arguments.contains("--test-notification") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.testNotification() }
+        }
 
         let t = Timer(timeInterval: 5.0, target: self, selector: #selector(pollTitles), userInfo: nil, repeats: true)
         t.tolerance = 1
@@ -181,6 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 dlog("WebKit preference not available: \(key)")
             }
         }
+        config.userContentController.add(self, name: "row")
         config.userContentController.add(self, name: "notify")
         config.userContentController.add(self, name: "title")
         config.userContentController.add(self, name: "bell")
@@ -206,7 +215,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             sessions[p.id] = s
         }
         current = s
-        s.fallback.cancel()
         currentProfileId = p.id
         window.contentView = s.webView
         updateWindowTitle()
@@ -258,10 +266,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return true
     }
 
-    func windowDidBecomeKey(_ notification: Notification) {
-        if notification.object as? NSWindow === window { current?.fallback.cancel() }
-    }
-
     func windowWillClose(_ notification: Notification) {
         guard let w = notification.object as? NSWindow, w !== window else { return }
         popupWindows.removeAll { $0 === w }
@@ -291,23 +295,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard old != s.unread else { return }
         refreshBadge()
         if s.unread > old, now.timeIntervalSince(s.createdAt) > 20 {
-            enqueue(s, count: s.unread)
+            for offset in 0..<min(8, s.unread - old) {
+                enqueue(s, .count, baseline: old + offset)
+            }
         }
     }
 
-    func enqueue(_ s: Session, count: Int = 0, title: String? = nil) {
-        guard fallbackNotify, !isUserLooking(at: s) else { return }
-        let waiting = s.fallback.pending != nil
-        s.fallback.schedule(at: Date(), count: count, title: title)
-        guard !waiting, s.fallback.pending != nil else { return }
+    func enqueuePreview(_ s: Session, _ source: Fallback.Source, target: URL?, title: String?,
+                        snippet: String?, baseline: Int = 0, web: Fallback.Web? = nil) {
+        guard let id = s.previews.preview(source, at: Date(), target: target, title: title,
+                                          snippet: snippet, baseline: baseline, web: web) else { return }
         Task { @MainActor [weak s] in
             try? await Task.sleep(for: .seconds(2))
-            guard let s, self.sessions[s.id] === s,
-                  let body = s.fallback.take(at: Date(), unread: s.unread),
-                  self.fallbackNotify, !self.isUserLooking(at: s),
-                  Policy.trustedPage(s.webView.url) else { return }
-            self.postNotification(session: s, id: "", tag: "fallback", title: "Messenger",
-                                  body: body, iconURL: nil)
+            guard let s, self.sessions[s.id] === s, !s.signingOut,
+                  let e = s.previews.take(id, unread: s.unread),
+                  e.web != nil || self.fallbackNotify, Policy.trustedPage(s.webView.url),
+                  !Policy.reading(e.target, page: s.webView.url, focused: self.isUserLooking(at: s)) else { return }
+            self.postNotification(session: s, id: e.web?.id ?? "", tag: e.web?.tag ?? "fallback",
+                                  title: e.sender ?? "", body: e.snippet ?? "",
+                                  iconURL: e.web?.icon, target: e.target)
+        }
+    }
+
+    func enqueue(_ s: Session, _ source: Fallback.Source, target: URL? = nil,
+                 title: String? = nil, snippet: String? = nil, baseline: Int = 0) {
+        if previewMode == .message && fallbackNotify {
+            enqueuePreview(s, source, target: target, title: title, snippet: snippet, baseline: baseline)
+            return
+        }
+        guard fallbackNotify,
+              let id = s.fallback.record(source, at: Date(), target: target, title: title, snippet: snippet, baseline: baseline) else { return }
+        Task { @MainActor [weak s] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let s, self.sessions[s.id] === s, !s.signingOut, self.fallbackNotify,
+                  let event = s.fallback.take(id, unread: s.unread),
+                  Policy.trustedPage(s.webView.url),
+                  !Policy.reading(event.target, page: s.webView.url, focused: self.isUserLooking(at: s)) else { return }
+            self.postNotification(session: s, id: "", tag: "fallback", title: event.sender ?? "",
+                                  body: event.snippet ?? "", iconURL: nil, target: event.target)
         }
     }
 
@@ -330,14 +355,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             s.bellCount = n
             updateCount(s, title: s.webView.title ?? s.lastTitle)
             return
+        case "row":
+            guard let row = message.body as? [String:String],
+                  let target = Policy.conversation(row["url"]) else { return }
+            enqueue(s, .row, target: target, title: row["name"].flatMap { $0.isEmpty ? nil : $0 },
+                    snippet: previewMode == .message ? row["snippet"] : nil)
+            return
         case "notify":
             break
         default:
             return
         }
         guard let d = message.body as? [String: Any] else { return }
-        s.fallback.receivedWeb(at: Date())
-        if isUserLooking(at: s) { return }
+        let target = Policy.conversation(d["target"] as? String)
+        if previewMode == .message {
+            let web = Fallback.Web(id: d["id"] as? String ?? UUID().uuidString,
+                                   tag: d["tag"] as? String ?? "",
+                                   icon: (d["icon"] as? String).flatMap { URL(string: $0) })
+            enqueuePreview(s, .web, target: target, title: d["title"] as? String,
+                           snippet: d["body"] as? String, web: web)
+            return
+        }
+        _ = s.fallback.record(.web, at: Date(), target: target, title: d["title"] as? String)
+        if Policy.reading(target, page: s.webView.url, focused: isUserLooking(at: s)) { return }
         let icon = (d["icon"] as? String).flatMap { URL(string: $0) }
         postNotification(session: s,
                          id: d["id"] as? String ?? UUID().uuidString,
@@ -360,29 +400,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
         let now = Date()
         guard ["傳送了訊息", "傳送訊息", "sent you", "new message", "傳來", "傳送了相片"].contains(where: lower.contains),
-              fallbackNotify, !isUserLooking(at: s) else { return }
-        s.alertedTexts = s.alertedTexts.filter { now.timeIntervalSince($0.value) < 5 }
+              fallbackNotify else { return }
+        s.alertedTexts = s.alertedTexts.filter { now.timeIntervalSince($0.value) < 2 }
         guard s.alertedTexts[text] == nil else { return }
         s.alertedTexts[text] = now
-        enqueue(s, title: text)
+        enqueue(s, .title, title: text)
     }
 
     func postNotification(session s: Session, id: String, tag: String, title: String, body: String, iconURL: URL?, target: URL? = nil) {
         guard !s.signingOut else { return }
         dlog("notification requested")
         let content = UNMutableNotificationContent()
-        content.title = title.isEmpty ? "Messenger" : title
+        let mode = previewMode
+        let preview = mode.format(title, body)
+        content.title = preview.title
         if profiles.count > 1 { content.subtitle = s.name }   // which account it came to
-        content.body = body
+        content.body = preview.body
         content.sound = .default
         content.userInfo = ["jsId": id, "profile": s.id]
         if let target { content.userInfo["target"] = target.absoluteString }
         content.threadIdentifier = s.id + "|" + tag
-        let identifier = s.id + "|" + (tag.isEmpty ? id : tag)   // same tag replaces the older banner
+        let identifier = s.id + "|" + UUID().uuidString
 
         let token = UUID()
         s.latest[identifier] = token
-        guard let iconURL, Policy.avatar(iconURL) else {
+        guard mode != .hidden, let iconURL, Policy.avatar(iconURL) else {
             s.latest[identifier] = nil
             Self.deliver(identifier: identifier, content: content)
             return
@@ -395,7 +437,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 return
             }
             s.latest[identifier] = nil
-            if let attachment { content.attachments = [attachment] }
+            if self.previewMode.rawValue < mode.rawValue {
+                let reduced = self.previewMode.format(title, body)
+                content.title = reduced.title
+                content.body = reduced.body
+            }
+            if let attachment {
+                if self.previewMode == .hidden { try? FileManager.default.removeItem(at: attachment.url) }
+                else { content.attachments = [attachment] }
+            }
             Self.deliver(identifier: identifier, content: content)
         }
     }
@@ -428,7 +478,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             defer { completionHandler() }
             guard let s = self.sessions[profileId], !s.signingOut else { return }
             self.switchTo(profileId)
-            guard !jsId.isEmpty, Policy.trustedPage(s.webView.url) else { return }
+            guard Policy.trustedPage(s.webView.url) else { return }
+            if jsId.isEmpty {
+                if let target { s.webView.load(URLRequest(url: target)) }
+                return
+            }
             let handled = try? await s.webView.callAsyncJavaScript(
                 "return window.__nativeNotificationClicked?.(id) === true",
                 arguments: ["id": jsId], in: nil, contentWorld: .page)
@@ -620,6 +674,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         s.signingOut = true
         s.unread = 0
         s.fallback = Fallback()
+        s.previews.cancel()
         s.latest.removeAll()
         refreshBadge()
         let store = s.webView.configuration.websiteDataStore
@@ -694,7 +749,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         appMenu.addItem(withTitle: "關於 Messenger", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "精簡介面（隱藏 Facebook 頂部列）", action: #selector(toggleCompact), keyEquivalent: "").target = self
-        appMenu.addItem(withTitle: "未讀數增加時補發通知", action: #selector(toggleFallback), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: "依聊天列表與未讀數補發通知", action: #selector(toggleFallback), keyEquivalent: "").target = self
+        let previewMenu = NSMenu(title: "通知預覽")
+        for mode in PreviewMode.allCases {
+            let item = previewMenu.addItem(withTitle: mode.label, action: #selector(selectPreview(_:)), keyEquivalent: "")
+            item.tag = mode.rawValue
+            item.target = self
+        }
+        appMenu.addItem(withTitle: "通知預覽", action: nil, keyEquivalent: "").submenu = previewMenu
         appMenu.addItem(withTitle: "傳送測試通知", action: #selector(testNotification), keyEquivalent: "").target = self
         appMenu.addItem(withTitle: "打開診斷紀錄", action: #selector(openLog), keyEquivalent: "").target = self
         appMenu.addItem(.separator())
@@ -764,7 +826,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(toggleCompact) {
+        if menuItem.action == #selector(selectPreview(_:)) {
+            menuItem.state = menuItem.tag == previewMode.rawValue ? .on : .off
+        } else if menuItem.action == #selector(toggleCompact) {
             menuItem.state = compact ? .on : .off
         } else if menuItem.action == #selector(toggleFallback) {
             menuItem.state = fallbackNotify ? .on : .off
@@ -787,9 +851,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if !fallbackNotify { for s in sessions.values { s.fallback.cancel() } }
     }
 
+    @objc func selectPreview(_ item: NSMenuItem) {
+        if let mode = PreviewMode(rawValue: item.tag) { previewMode = mode }
+    }
+
     @objc func testNotification() {
-        postNotification(session: current, id: UUID().uuidString, tag: "", title: "Messenger",
-                         body: "通知運作正常 ✓", iconURL: nil)
+        postNotification(session: current, id: UUID().uuidString, tag: "", title: "小明（測試）",
+                         body: "晚上一起吃飯嗎？", iconURL: nil)
     }
 
     @objc func openLog() {

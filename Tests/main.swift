@@ -21,18 +21,30 @@ precondition(Policy.badge([0]) == nil)
 
 let now = Date()
 var fallback = Fallback()
-fallback.schedule(at: now, count: 3)
-fallback.schedule(at: now, count: 0, title: "Test")
-precondition(fallback.take(at: now, unread: 3) == nil)
-precondition(fallback.take(at: now + 2, unread: 3) == "Test")
-precondition(fallback.take(at: now + 3, unread: 3) == nil)
-fallback.schedule(at: now + 4, count: 4)
-fallback.receivedWeb(at: now + 5)
-precondition(fallback.take(at: now + 7, unread: 4) == nil)
-fallback.schedule(at: now + 7, count: 5)
-precondition(fallback.pending == nil)
-fallback.schedule(at: now + 12, count: 6)
-precondition(fallback.take(at: now + 15, unread: 5) == nil)
+let a = URL(string: thread)!
+let b = URL(string: page + "/messages/t/456")!
+precondition(Policy.reading(a, page:a, focused:true))
+precondition(!Policy.reading(b, page:a, focused:true))
+precondition(!Policy.reading(nil, page:a, focused:true))
+precondition(!Policy.reading(a, page:a, focused:false))
+_ = fallback.record(.web, at:now, target:a)
+let other = fallback.record(.row, at:now+1, target:b)!
+precondition(fallback.record(.row, at:now+1, target:a) == nil)
+precondition(fallback.take(other, unread:0)?.target == b)
+let first = fallback.record(.row, at:now+4, target:a)!
+let second = fallback.record(.row, at:now+4, target:b)!
+let repeatA = fallback.record(.row, at:now+4.5, target:a)!
+_ = fallback.record(.web, at:now+5, target:b)
+precondition(fallback.take(first, unread:1) != nil)
+precondition(fallback.take(second, unread:1) == nil)
+precondition(fallback.take(repeatA, unread:1) != nil)
+let c = fallback.record(.count, at:now+8, baseline:2)!
+let d = fallback.record(.count, at:now+8, baseline:3)!
+precondition(fallback.take(c, unread:3) != nil)
+precondition(fallback.take(d, unread:3) == nil)
+let pending = fallback.record(.title, at:now+12, title:"Demo")!
+fallback.cancel()
+precondition(fallback.take(pending, unread:1) == nil)
 
 let js = JSContext()!
 js.exceptionHandler = { _, e in fatalError(e?.toString() ?? "JS exception") }
@@ -52,7 +64,88 @@ var n = new Notification("Demo"); n.onclick = () => clicked = true;
 __nativeNotificationClicked(received.id) && clicked
 """).toBool())
 precondition(js.evaluateScript("n.close(); !__nativeNotificationClicked(received.id)").toBool())
-fallback.schedule(at: now + 20, count: 1)
-fallback.cancel()
-precondition(fallback.take(at: now + 24, unread: 1) == nil)
 print("Passed policy, badge, notification and JavaScript bridge tests")
+precondition(js.evaluateScript("""
+var callbacks=[], hits=[], rowData={text:'Demo hello · 1m', unread:true};
+location.origin='https://www.facebook.com';
+location.href=location.origin+'/messages/t/123';
+var URL=class { constructor(h){this.origin=location.origin;this.pathname=h.slice(this.origin.length)} };
+var MutationObserver=class {constructor(f){callbacks.push(f)} observe(){}};
+var setInterval=()=>{}, setTimeout=f=>{f();return null};
+var link={href:location.origin+'/messages/t/456',closest(){return this},
+ getAttribute(){return rowData.unread?'未讀訊息':''},
+ querySelectorAll(){return []}, querySelector(){return null},
+ cloneNode(){return {textContent:rowData.text,querySelectorAll(){return []}}}};
+document={title:'Facebook',readyState:'complete',querySelectorAll:q=>q.startsWith('a[')?[link]:[]};
+webkit.messageHandlers.row={postMessage:x=>hits.push(x)};
+webkit.messageHandlers.title=webkit.messageHandlers.bell={postMessage(){}};
+true
+""").toBool())
+js.evaluateScript(bridgeJS)
+precondition(js.evaluateScript("""
+callbacks[0]();
+rowData.text='Demo hello · 2m';callbacks[0]();
+hits.length===0
+""").toBool())
+precondition(js.evaluateScript("""
+rowData.text='Demo new';callbacks[0]();callbacks[0]();
+rowData.text='Demo again';callbacks[0]();
+rowData.unread=false;rowData.text='Demo read';callbacks[0]();
+hits.length===2 && hits.every(x=>x.url===link.href && !('text' in x))
+""").toBool())
+print("Passed unread row, repeated preview, timestamp and read-state tests")
+precondition(PreviewMode.hidden.format("小明","你好") == ("Messenger","收到新訊息"))
+precondition(PreviewMode.sender.format("小明","你好") == ("小明","收到新訊息"))
+precondition(PreviewMode.message.format("小明","你好") == ("小明","你好"))
+precondition(PreviewMode.message.format(nil,nil) == ("Messenger","收到新訊息"))
+precondition(PreviewMode.senderFromTitle("小明 傳送了訊息給你") == "小明")
+let merged = fallback.record(.count, at:now+30)!
+_ = fallback.record(.title, at:now+30, title:"小明 傳送了訊息給你")
+_ = fallback.record(.row, at:now+31, target:a, title:"小明", snippet:"你好")
+let note = fallback.take(merged, unread:1)!
+precondition(note.sender == "小明" && note.snippet == "你好")
+precondition(js.evaluateScript("""
+link.querySelector=()=>({textContent:'小明'});
+rowData.unread=true;rowData.text='小明晚上一起吃飯嗎？ · 1m';callbacks[0]();
+hits[2].name==='小明' && hits[2].snippet==='晚上一起吃飯嗎？'
+""").toBool())
+print("Passed notification privacy modes, merged signals and sender/snippet extraction")
+
+func orders(_ items: [Fallback.Source]) -> [[Fallback.Source]] {
+    if items.isEmpty { return [[]] }
+    return items.flatMap { first in orders(items.filter { $0 != first }).map { [first] + $0 } }
+}
+let web = Fallback.Web(id:"demo", tag:"chat", icon:nil)
+for order in orders([.web,.row,.title,.count]) {
+    var queue = Fallback()
+    var ids = [UUID]()
+    for source in order {
+        let id: UUID?
+        switch source {
+        case .web: id = queue.preview(source, at:now, title:"小明", snippet:"你好", web:web)
+        case .row: id = queue.preview(source, at:now, target:a, title:"小明", snippet:"你好")
+        case .title: id = queue.preview(source, at:now, title:"小明 傳送了訊息給你")
+        case .count: id = queue.preview(source, at:now)
+        }
+        if let id { ids.append(id) }
+    }
+    precondition(ids.count == 1)
+    let result = queue.take(ids[0], unread:1)!
+    precondition(result.sender=="小明" && result.snippet=="你好" && result.target==a && result.web?.id=="demo")
+    precondition(queue.take(ids[0], unread:1)==nil)
+}
+var q = Fallback()
+let firstID = q.preview(.row, at:now, target:a, title:"小明", snippet:"早安")!
+precondition(q.take(firstID, unread:1) != nil)
+precondition(q.preview(.web, at:now+3, target:a, title:"小明", snippet:"早安", web:web)==nil)
+precondition(q.preview(.title, at:now+4, title:"小明 傳送了訊息給你")==nil)
+precondition(q.preview(.count, at:now+4)==nil)
+precondition(q.preview(.row, at:now+4, target:b, title:"小明", snippet:"早安") != nil)
+precondition(q.preview(.row, at:now+4, target:a, title:"小明", snippet:"午安") != nil)
+precondition(q.preview(.row, at:now+8, target:a, title:"小明", snippet:"早安") != nil)
+print("Passed all 24 signal orders, delayed duplicates, separate conversations and distinct texts")
+var duplicateWeb = Fallback()
+let webID = duplicateWeb.preview(.web, at:now, target:a, title:"Amy", snippet:"Hello", web:web)!
+precondition(duplicateWeb.preview(.web, at:now+1, target:a, title:"Amy", snippet:"Hello", web:.init(id:"second",tag:"chat",icon:nil)) == nil)
+precondition(duplicateWeb.take(webID, unread:0)?.snippet == "Hello")
+print("Passed repeated web signal with regenerated notification ID")
