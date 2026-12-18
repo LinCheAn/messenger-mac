@@ -10,121 +10,13 @@ import UserNotifications
 let messagesURL = URL(string: "https://www.facebook.com/messages/")!
 let safariUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
 
-// MARK: - Injected scripts
-
-/// Replaces window.Notification so Facebook's web notifications are forwarded
-/// to the native app (WKWebView has no working Notification API of its own).
-let bridgeJS = """
-(() => {
-  const post = (p) => { try { window.webkit.messageHandlers.notify.postMessage(p); } catch (e) {} };
-  const abs = (u) => { try { return u ? new URL(u, location.href).href : ''; } catch (e) { return ''; } };
-  const live = new Map();
-  class NativeNotification extends EventTarget {
-    constructor(title, options) {
-      super();
-      options = options || {};
-      this.title = String(title == null ? '' : title);
-      this.body = String(options.body || '');
-      this.tag = String(options.tag || '');
-      this.icon = options.icon || '';
-      this.data = options.data == null ? null : options.data;
-      this.onclick = null; this.onshow = null; this.onclose = null; this.onerror = null;
-      this._id = 'n' + Date.now() + Math.random().toString(36).slice(2);
-      live.set(this._id, this);
-      if (live.size > 100) { live.delete(live.keys().next().value); }
-      post({ id: this._id, title: this.title, body: this.body, tag: this.tag, icon: abs(this.icon) });
-      setTimeout(() => {
-        const ev = new Event('show');
-        this.dispatchEvent(ev);
-        if (typeof this.onshow === 'function') this.onshow(ev);
-      }, 0);
-    }
-    close() { live.delete(this._id); }
-    static get permission() { return 'granted'; }
-    static requestPermission(cb) { if (typeof cb === 'function') cb('granted'); return Promise.resolve('granted'); }
-  }
-  window.__nativeNotificationClicked = (id) => {
-    const n = live.get(id);
-    if (!n) return false;
-    const ev = new Event('click', { cancelable: true });
-    n.dispatchEvent(ev);
-    if (typeof n.onclick === 'function') n.onclick(ev);
-    return true;
-  };
-  Object.defineProperty(window, 'Notification', { value: NativeNotification, writable: true, configurable: true });
-  // Facebook may show notifications through its service worker registration instead.
-  try {
-    if (window.ServiceWorkerRegistration) {
-      ServiceWorkerRegistration.prototype.showNotification = function (title, options) {
-        new NativeNotification(title, options); return Promise.resolve();
-      };
-      ServiceWorkerRegistration.prototype.getNotifications = function () { return Promise.resolve([]); };
-    }
-  } catch (e) {}
-  // Report title changes (Facebook flashes "X sent you a message" in background tabs).
-  const sendTitle = () => { try { window.webkit.messageHandlers.title.postMessage(document.title || ''); } catch (e) {} };
-  const watchTitle = () => {
-    sendTitle();
-    new MutationObserver(sendTitle).observe(document.head || document.documentElement,
-      { subtree: true, childList: true, characterData: true });
-  };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchTitle); else watchTitle();
-  let lastBell = -1;
-  setInterval(() => {
-    let n = 0;
-    for (const el of document.querySelectorAll('[aria-label]')) {
-      const l = el.getAttribute('aria-label') || '';
-      const m = l.match(/^(?:通知|Notifications)[，,]\\s*(\\d+)\\s*(?:則未讀|unread)/i);
-      if (m) { n = parseInt(m[1], 10); break; }
-    }
-    if (n !== lastBell) {
-      lastBell = n;
-      try { window.webkit.messageHandlers.bell.postMessage(n); } catch (e) {}
-    }
-  }, 1500);
-  window.addEventListener('load', () => {
-    try {
-      window.webkit.messageHandlers.diag.postMessage(
-        'page loaded ' + location.pathname + ' sw=' + ('serviceWorker' in navigator) +
-        ' push=' + ('PushManager' in window) + ' visibility=' + document.visibilityState);
-    } catch (e) {}
-  });
-  if (navigator.permissions && navigator.permissions.query) {
-    const orig = navigator.permissions.query.bind(navigator.permissions);
-    navigator.permissions.query = (d) => (d && d.name === 'notifications')
-      ? Promise.resolve({ state: 'granted', status: 'granted', onchange: null,
-                          addEventListener() {}, removeEventListener() {} })
-      : orig(d);
-  }
-})();
-"""
-
-/// Hides the Facebook top bar so the window shows only the chats.
-let compactCSS = """
-div[role="banner"] { display: none !important; }
-:root, .__fb-light-mode, .__fb-dark-mode { --header-height: 0px !important; }
-"""
-
-func compactJS() -> String {
-    let data = (try? JSONEncoder().encode(compactCSS)) ?? Data("\"\"".utf8)
-    let css = String(data: data, encoding: .utf8) ?? "\"\""
-    return """
-    (() => {
-      const s = document.createElement('style');
-      s.id = '__messenger_compact';
-      s.textContent = \(css);
-      (document.head || document.documentElement).appendChild(s);
-    })();
-    """
-}
-
-// MARK: - Diagnostic log (~/Library/Logs/Messenger/debug.log)
+// MARK: - Diagnostic log (~/Library/Logs/Messenger/events.log)
 
 let logURL: URL = {
     let dir = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Logs/Messenger", isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    return dir.appendingPathComponent("debug.log")
+    return dir.appendingPathComponent("events.log")
 }()
 let logQueue = DispatchQueue(label: "messenger.log")
 
@@ -158,8 +50,9 @@ final class Session {
     let webView: WKWebView
     var unread = 0
     var lastNumberedTitleAt = Date.distantPast
-    var lastJSNotificationAt = Date.distantPast
-    var pendingFallback: (at: Date, count: Int)?
+    var fallback = Fallback()
+    var signingOut = false
+    var latest: [String: UUID] = [:]
     var lastTitle = ""
     let createdAt = Date()
     var bellCount = 0      // Facebook notifications (likes, comments…) included in the title count
@@ -223,8 +116,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         dlog("launch \(Bundle.main.bundleIdentifier ?? "?")")
-        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
-            dlog("notification permission granted=\(granted) error=\(String(describing: error))")
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+            dlog("notification permission granted=\(granted)")
             center.getNotificationSettings { st in
                 dlog("settings auth=\(st.authorizationStatus.rawValue) alert=\(st.alertSetting.rawValue) style=\(st.alertStyle.rawValue)")
                 guard st.authorizationStatus == .denied || st.alertSetting == .disabled else { return }
@@ -262,7 +155,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let start = sessions[currentProfileId] != nil ? currentProfileId : profiles[0].id
         switchTo(start)
 
-        let t = Timer(timeInterval: 1.0, target: self, selector: #selector(pollTitles), userInfo: nil, repeats: true)
+        let t = Timer(timeInterval: 5.0, target: self, selector: #selector(pollTitles), userInfo: nil, repeats: true)
+        t.tolerance = 1
         RunLoop.main.add(t, forMode: .common)   // keeps running while a menu is open
         titleTimer = t
     }
@@ -278,9 +172,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         config.preferences.isElementFullscreenEnabled = true
         // Without this WebKit throttles/suspends pages whose window is hidden or that are
         // not in a window at all (other accounts), so new messages never reach the page.
-        for key in ["pageVisibilityBasedProcessSuppressionEnabled",
-                    "hiddenPageDOMTimerThrottlingEnabled",
-                    "hiddenPageDOMTimerThrottlingAutoIncreases"] {
+        do {
+            let key = "pageVisibilityBasedProcessSuppressionEnabled"
             let setter = NSSelectorFromString("_set" + key.prefix(1).uppercased() + key.dropFirst() + ":")
             if config.preferences.responds(to: setter) {
                 config.preferences.setValue(false, forKey: key)
@@ -290,7 +183,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         config.userContentController.add(self, name: "notify")
         config.userContentController.add(self, name: "title")
-        config.userContentController.add(self, name: "diag")
         config.userContentController.add(self, name: "bell")
         installUserScripts(config.userContentController)
 
@@ -300,7 +192,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         wv.uiDelegate = self
         wv.allowsBackForwardNavigationGestures = true
         wv.pageZoom = zoom
-        if #available(macOS 13.3, *) { wv.isInspectable = true }
         wv.load(URLRequest(url: messagesURL))
         return Session(id: p.id, name: p.name, webView: wv)
     }
@@ -315,6 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             sessions[p.id] = s
         }
         current = s
+        s.fallback.cancel()
         currentProfileId = p.id
         window.contentView = s.webView
         updateWindowTitle()
@@ -344,12 +236,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         sessions.values.contains { $0.webView === wv }
     }
 
-    /// Finds the account a web view belongs to (popups share their account's data store).
-    func session(for wv: WKWebView?) -> Session? {
-        guard let wv else { return nil }
-        if let s = sessions.values.first(where: { $0.webView === wv }) { return s }
-        let store = wv.configuration.websiteDataStore
-        return sessions.values.first { $0.webView.configuration.websiteDataStore === store }
+    func owner(of view: WKWebView?) -> Session? {
+        sessions.values.first { $0.webView === view && !$0.signingOut }
     }
 
     func installUserScripts(_ ucc: WKUserContentController) {
@@ -370,6 +258,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return true
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        if notification.object as? NSWindow === window { current?.fallback.cancel() }
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard let w = notification.object as? NSWindow, w !== window else { return }
         popupWindows.removeAll { $0 === w }
@@ -377,43 +269,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     // MARK: Unread badge (from each page title, e.g. "(3) Facebook")
 
-    func parseCount(_ title: String) -> Int? {
-        guard let r = title.range(of: #"^\((\d+)\+?\)"#, options: .regularExpression) else { return nil }
-        return Int(String(title[r].filter { $0.isNumber }))
+    func refreshBadge() {
+        NSApp.dockTile.badgeLabel = Policy.badge(sessions.values.map { $0.unread })
     }
 
     @objc func pollTitles() {
-        let now = Date()
-        var changed = false
-        for s in sessions.values {
-            let old = s.unread
-            if let n = parseCount(s.webView.title ?? "") {
-                s.lastNumberedTitleAt = now
-                s.unread = max(0, n - s.bellCount)   // messages only
-            } else if now.timeIntervalSince(s.lastNumberedTitleAt) > 5 {
-                // Facebook briefly flashes other titles; only treat "no number" as 0 once it stays that way.
-                s.unread = 0
-            }
-            if s.unread != old {
-                changed = true
-                dlog("[\(s.name)] unread \(old) → \(s.unread)")
-                if s.unread > old, now.timeIntervalSince(s.createdAt) > 20 {   // not the count already there at launch
-                    s.pendingFallback = (now, s.unread) }
-            }
-
-            // Fallback notification when the count rises but Facebook sent no web notification.
-            if let p = s.pendingFallback, now.timeIntervalSince(p.at) >= 2 {
-                s.pendingFallback = nil
-                if fallbackNotify, !isUserLooking(at: s),
-                   now.timeIntervalSince(s.lastJSNotificationAt) > 6, s.unread >= p.count {
-                    postNotification(session: s, id: "unread", tag: "unread", title: "Messenger",
-                                     body: "有 \(p.count) 則未讀", iconURL: nil)
-                }
-            }
+        for s in sessions.values where !s.signingOut {
+            updateCount(s, title: Policy.trustedPage(s.webView.url) ? s.webView.title ?? "" : "")
         }
-        if changed {
-            let total = sessions.values.reduce(0) { $0 + $1.unread }
-            NSApp.dockTile.badgeLabel = total > 0 ? "\(total)" : nil
+    }
+
+    func updateCount(_ s: Session, title: String) {
+        let now = Date()
+        let old = s.unread
+        if let n = Policy.count(title) {
+            s.lastNumberedTitleAt = now
+            s.unread = max(0, n - s.bellCount)
+        } else if now.timeIntervalSince(s.lastNumberedTitleAt) > 5 {
+            s.unread = 0
+        }
+        guard old != s.unread else { return }
+        refreshBadge()
+        if s.unread > old, now.timeIntervalSince(s.createdAt) > 20 {
+            enqueue(s, count: s.unread)
+        }
+    }
+
+    func enqueue(_ s: Session, count: Int = 0, title: String? = nil) {
+        guard fallbackNotify, !isUserLooking(at: s) else { return }
+        let waiting = s.fallback.pending != nil
+        s.fallback.schedule(at: Date(), count: count, title: title)
+        guard !waiting, s.fallback.pending != nil else { return }
+        Task { @MainActor [weak s] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let s, self.sessions[s.id] === s,
+                  let body = s.fallback.take(at: Date(), unread: s.unread),
+                  self.fallbackNotify, !self.isUserLooking(at: s),
+                  Policy.trustedPage(s.webView.url) else { return }
+            self.postNotification(session: s, id: "", tag: "fallback", title: "Messenger",
+                                  body: body, iconURL: nil)
         }
     }
 
@@ -421,18 +315,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
-        guard let s = session(for: message.webView) ?? current else { return }
+        let frame = message.frameInfo
+        let origin = frame.securityOrigin
+        guard Policy.trusted(origin.protocol, origin.host, origin.port, main: frame.isMainFrame),
+              let s = owner(of: message.webView), Policy.trustedPage(s.webView.url) else { return }
         switch message.name {
         case "title":
-            handleTitle(session: s, title: message.body as? String ?? "")
+            guard let title = message.body as? String else { return }
+            updateCount(s, title: title)
+            handleTitle(session: s, title: title)
             return
         case "bell":
-            let n = (message.body as? NSNumber)?.intValue ?? 0
-            if n != s.bellCount { dlog("[\(s.name)] facebook notifications: \(n)") }
+            guard let n = message.body as? Int, (0...9_999_999).contains(n) else { return }
             s.bellCount = n
-            return
-        case "diag":
-            dlog("[\(s.name)] \(message.body)")
+            updateCount(s, title: s.webView.title ?? s.lastTitle)
             return
         case "notify":
             break
@@ -440,8 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return
         }
         guard let d = message.body as? [String: Any] else { return }
-        s.lastJSNotificationAt = Date()
-        dlog("[\(s.name)] web notification title=\(d["title"] ?? "") looking=\(isUserLooking(at: s))")
+        s.fallback.receivedWeb(at: Date())
         if isUserLooking(at: s) { return }
         let icon = (d["icon"] as? String).flatMap { URL(string: $0) }
         postNotification(session: s,
@@ -449,7 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                          tag: d["tag"] as? String ?? "",
                          title: d["title"] as? String ?? "Messenger",
                          body: d["body"] as? String ?? "",
-                         iconURL: icon)
+                         iconURL: icon, target: Policy.conversation(d["target"] as? String))
     }
 
     /// Facebook alternates the tab title with e.g. "王小明 傳送了訊息給你" when a message arrives
@@ -457,7 +352,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func handleTitle(session s: Session, title: String) {
         guard title != s.lastTitle else { return }
         s.lastTitle = title
-        dlog("[\(s.name)] title: \(title)")
         let text = title.replacingOccurrences(of: #"^\(\d+\+?\)\s*"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
         let lower = text.lowercased()
@@ -465,50 +359,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             || text.hasSuffix("...") || text.hasSuffix("…") { return }   // e.g. "Redirecting..."
 
         let now = Date()
-        s.alertedTexts = s.alertedTexts.filter { now.timeIntervalSince($0.value) < 60 }
-        guard fallbackNotify, s.alertedTexts[text] == nil, !isUserLooking(at: s),
-              now.timeIntervalSince(s.lastJSNotificationAt) > 6 else { return }
+        guard ["傳送了訊息", "傳送訊息", "sent you", "new message", "傳來", "傳送了相片"].contains(where: lower.contains),
+              fallbackNotify, !isUserLooking(at: s) else { return }
+        s.alertedTexts = s.alertedTexts.filter { now.timeIntervalSince($0.value) < 5 }
+        guard s.alertedTexts[text] == nil else { return }
         s.alertedTexts[text] = now
-        s.lastJSNotificationAt = now      // the unread-count fallback need not repeat it
-        s.pendingFallback = nil
-        postNotification(session: s, id: UUID().uuidString, tag: "title", title: "Messenger",
-                         body: text, iconURL: nil)
+        enqueue(s, title: text)
     }
 
-    func postNotification(session s: Session, id: String, tag: String, title: String, body: String, iconURL: URL?) {
-        dlog("[\(s.name)] posting notification: \(title) — \(body)")
+    func postNotification(session s: Session, id: String, tag: String, title: String, body: String, iconURL: URL?, target: URL? = nil) {
+        guard !s.signingOut else { return }
+        dlog("notification requested")
         let content = UNMutableNotificationContent()
         content.title = title.isEmpty ? "Messenger" : title
         if profiles.count > 1 { content.subtitle = s.name }   // which account it came to
         content.body = body
         content.sound = .default
         content.userInfo = ["jsId": id, "profile": s.id]
+        if let target { content.userInfo["target"] = target.absoluteString }
         content.threadIdentifier = s.id + "|" + tag
         let identifier = s.id + "|" + (tag.isEmpty ? id : tag)   // same tag replaces the older banner
 
-        guard let iconURL, ["http", "https"].contains(iconURL.scheme ?? "") else {
+        let token = UUID()
+        s.latest[identifier] = token
+        guard let iconURL, Policy.avatar(iconURL) else {
+            s.latest[identifier] = nil
             Self.deliver(identifier: identifier, content: content)
             return
         }
         // Attach the sender's avatar if it downloads; otherwise send without it.
-        URLSession.shared.downloadTask(with: iconURL) { tmp, response, _ in
-            if let tmp {
-                let ext = (response?.mimeType == "image/png") ? "png" : "jpg"
-                let dest = FileManager.default.temporaryDirectory
-                    .appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
-                if (try? FileManager.default.moveItem(at: tmp, to: dest)) != nil,
-                   let att = try? UNNotificationAttachment(identifier: "avatar", url: dest) {
-                    content.attachments = [att]
-                }
+        Task { @MainActor [weak s] in
+            let attachment = await Avatar.fetch(iconURL)
+            guard let s, self.sessions[s.id] === s, s.latest[identifier] == token else {
+                if let attachment { try? FileManager.default.removeItem(at: attachment.url) }
+                return
             }
-            AppDelegate.deliver(identifier: identifier, content: content)
-        }.resume()
+            s.latest[identifier] = nil
+            if let attachment { content.attachments = [attachment] }
+            Self.deliver(identifier: identifier, content: content)
+        }
     }
 
     nonisolated static func deliver(identifier: String, content: UNNotificationContent) {
         let req = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+        let files = content.attachments.map { $0.url }
         UNUserNotificationCenter.current().add(req) { error in
-            dlog(error == nil ? "delivered \(identifier)" : "delivery FAILED \(identifier): \(error!)")
+            if error != nil {
+                for file in files { try? FileManager.default.removeItem(at: file) }
+            }
+            dlog(error == nil ? "notification accepted" : "notification failed")
         }
     }
 
@@ -523,22 +422,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
         let jsId = (info["jsId"] as? String) ?? ""
+        let target = Policy.conversation(info["target"] as? String)
         let profileId = (info["profile"] as? String) ?? ""
         Task { @MainActor in
-            if !profileId.isEmpty, profileId != self.current.id, self.sessions[profileId] != nil {
-                self.switchTo(profileId)
-            } else {
-                self.showMain()
-            }
-            let safe = jsId.filter { $0.isLetter || $0.isNumber }
-            if !safe.isEmpty {
-                // Lets Facebook open the right conversation, as it would in a browser.
-                self.current.webView.evaluateJavaScript(
-                    "window.__nativeNotificationClicked && window.__nativeNotificationClicked('\(safe)')",
-                    completionHandler: nil)
-            }
+            defer { completionHandler() }
+            guard let s = self.sessions[profileId], !s.signingOut else { return }
+            self.switchTo(profileId)
+            guard !jsId.isEmpty, Policy.trustedPage(s.webView.url) else { return }
+            let handled = try? await s.webView.callAsyncJavaScript(
+                "return window.__nativeNotificationClicked?.(id) === true",
+                arguments: ["id": jsId], in: nil, contentWorld: .page)
+            guard handled as? Bool != true, self.current === s, !s.signingOut else { return }
+            if let target { s.webView.load(URLRequest(url: target)) }
+            else { dlog("notification target expired") }
         }
-        completionHandler()
     }
 
     // MARK: Navigation
@@ -652,9 +549,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-        let host = origin.host.lowercased()
-        let ok = host == "facebook.com" || host.hasSuffix(".facebook.com") || host.hasSuffix(".messenger.com")
-        decisionHandler(ok ? .grant : .deny)
+        let ok = Policy.trusted(origin.protocol, origin.host, origin.port, main: frame.isMainFrame)
+            && Policy.trustedPage(webView.url)
+        decisionHandler(ok ? .prompt : .deny)
     }
 
     // MARK: Downloads (saved to ~/Downloads)
@@ -719,14 +616,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         rebuildAccountsMenu()
     }
 
+    func retire(_ s: Session) {
+        s.signingOut = true
+        s.unread = 0
+        s.fallback = Fallback()
+        s.latest.removeAll()
+        refreshBadge()
+        let store = s.webView.configuration.websiteDataStore
+        for w in popupWindows {
+            if let wv = w.contentView as? WKWebView, wv.configuration.websiteDataStore === store { w.close() }
+        }
+        let center = UNUserNotificationCenter.current()
+        let id = s.id
+        center.getDeliveredNotifications { items in
+            let ids = items.map(\.request).filter { $0.content.userInfo["profile"] as? String == id }
+            center.removeDeliveredNotifications(withIdentifiers: ids.map(\.identifier))
+        }
+    }
+
     @objc func signOutAccount() {
+        guard !current.signingOut else { return }
         guard confirm("登出「\(current.name)」？",
                       "會清除這個帳號在 App 裡的登入資料，之後可以在視窗裡重新登入（也可以換成別的 Facebook 帳號）。",
                       button: "登出") else { return }
         let s = current!
+        retire(s)
+        s.webView.stopLoading()
         s.webView.configuration.websiteDataStore.removeData(
             ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {
-            Task { @MainActor in s.webView.load(URLRequest(url: messagesURL)) }
+            Task { @MainActor in
+                guard self.sessions[s.id] === s else { return }
+                let replacement = self.makeSession(Profile(id: s.id, name: s.name))
+                self.sessions[s.id] = replacement
+                if self.current === s { self.switchTo(s.id) }
+            }
         }
     }
 
@@ -741,9 +664,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                       button: "移除") else { return }
         let s = current!
         let store = s.webView.configuration.websiteDataStore
-        for w in popupWindows {
-            if let wv = w.contentView as? WKWebView, wv.configuration.websiteDataStore === store { w.close() }
-        }
+        retire(s)
         profiles = profiles.filter { $0.id != s.id }
         sessions[s.id] = nil
         switchTo(profiles[0].id)
@@ -861,7 +782,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    @objc func toggleFallback() { fallbackNotify.toggle() }
+    @objc func toggleFallback() {
+        fallbackNotify.toggle()
+        if !fallbackNotify { for s in sessions.values { s.fallback.cancel() } }
+    }
 
     @objc func testNotification() {
         postNotification(session: current, id: UUID().uuidString, tag: "", title: "Messenger",

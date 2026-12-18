@@ -11,7 +11,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 echo "▸ 編譯中…"
 swiftc -O -target "${ARCH}-apple-macos14.0" \
-  -o "$APP/Contents/MacOS/Messenger" Sources/main.swift
+  -o "$APP/Contents/MacOS/Messenger" Sources/*.swift
 
 cp Info.plist "$APP/Contents/Info.plist"
 
