@@ -20,24 +20,13 @@ Messenger for macOS 把 [Facebook 訊息](https://www.facebook.com/messages/) �
 
 ## 安裝
 
-需要 **macOS 14 或以上版本**及 **Xcode Command Line Tools**。如果還沒裝過開發工具，請先在「終端機」執行 `xcode-select --install`，等安裝完成後再繼續。
+適用於 **Apple Silicon（M 系列）與 macOS 14 以上版本**。不需安裝 Xcode。
 
-### 1. 取得原始碼並建置
+**[下載 Messenger-arm64.dmg](https://github.com/LinCheAn/messenger-mac/releases/latest/download/Messenger-arm64.dmg)** · [查看發布紀錄](https://github.com/LinCheAn/messenger-mac/releases)
 
-```bash
-git clone https://github.com/LinCheAn/messenger-mac.git
-cd messenger-mac
-./build.sh
-open build
-```
+首次發布前，請依下方「開發與測試」自行建置。發布後，打開 DMG，將 Messenger 拖到 Applications，再從「應用程式」開啟。更新前請先按 <kbd>⌘ Q</kbd> 結束舊版。
 
-如果已經下載專案，直接在專案目錄執行最後兩行即可。每次建置都會清空並重建 `build/`。
-
-### 2. 把 App 放到「應用程式」
-
-在 Finder 開啟的資料夾中，把 `Messenger.app` 拖到「應用程式」。更新舊版時，請先按 <kbd>⌘ Q</kbd> 結束 Messenger，再替換 App。建置腳本使用本機簽章，更新後 macOS 可能會再次詢問權限。
-
-### 3. 登入並測試通知
+請查看發布紀錄中的公證狀態。未經 Apple 公證的版本可能被 macOS 阻擋。
 
 開啟 Messenger，登入 Facebook 並允許 macOS 通知。從選單列選擇 **Messenger → 傳送測試通知**，確認能收到「通知運作正常 ✓」。
 
@@ -108,6 +97,32 @@ App 從網頁標題讀取數字，再扣除能辨識的一般 Facebook 通知。
 - **影音權限**由 WebKit 提示。嵌入頁面或未列入允許清單的網域可能無法使用通話功能。
 
 ## 開發與測試
+
+### 從原始碼建置
+
+需要 **macOS 14 或以上版本**及 **Xcode Command Line Tools**。如果還沒裝過開發工具，請先在「終端機」執行 `xcode-select --install`，等安裝完成後再繼續。
+
+
+
+```bash
+git clone https://github.com/LinCheAn/messenger-mac.git
+cd messenger-mac
+./build.sh
+open build
+```
+
+如果已經下載專案，直接在專案目錄執行最後兩行即可。每次建置都會清空並重建 `build/`。
+
+### 打包與發布
+
+執行 `./package.sh` 產生 `build/Messenger-arm64.dmg`。預設使用本機簽章。若已設定 Developer ID Application 憑證及 notarytool 鑰匙圈描述檔，請設定環境變數 `SIGN_IDENTITY` 和 `NOTARY_PROFILE` 再執行。
+
+推送格式為 `v1.0.0` 的版本標籤後，GitHub Actions 會執行測試、打包並建立 GitHub Release。預設發布未公證版本。若需公證，請在推送標籤前設定下列 Actions secrets，並將 Actions 變數 `APPLE_SIGNING` 設為 `true`。啟用後簽章或公證失敗會中止發布。
+
+- `CERT_P12_BASE64` 和 `CERT_PASSWORD` 為含私鑰的 Developer ID Application 憑證檔（Base64 編碼的 .p12）與匯出密碼。
+- `APPLE_ID`、`APPLE_TEAM_ID` 和 `APPLE_APP_PASSWORD` 為 Apple 帳號、團隊 ID 和 App 專用密碼。
+
+### 測試與架構
 
 在專案根目錄執行 `./test.sh`，即可測試網頁來源、聊天網址、未讀加總、通知去重與 JavaScript 點擊事件。實際背景收訊和通話仍需登入後驗證。
 

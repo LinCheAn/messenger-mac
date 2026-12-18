@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 APP="build/Messenger.app"
-ARCH="$(uname -m)"
+ARCH=arm64
 
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -27,8 +27,14 @@ if [ -f icon.png ]; then
   iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 fi
 
-echo "▸ 簽署（本機 ad-hoc）…"
-codesign --force --sign - "$APP"
-
+if [[ -n ${RELEASE_VERSION:-} ]]; then
+  plutil -replace CFBundleShortVersionString -string "$RELEASE_VERSION" "$APP/Contents/Info.plist"
+  plutil -replace CFBundleVersion -string "${GITHUB_RUN_NUMBER:-1}" "$APP/Contents/Info.plist"
+fi
+if [[ -n ${SIGN_IDENTITY:-} ]]; then
+  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP"
+else
+  codesign --force --sign - "$APP"
+fi
+codesign --verify --strict "$APP"
 echo "✓ 完成：$APP"
-echo "  安裝：rm -rf /Applications/Messenger.app && cp -R \"$APP\" /Applications/"
