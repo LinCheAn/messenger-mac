@@ -67,29 +67,39 @@ struct Fallback {
         var snippet: String?
         var baseline: Int
         var delivered = false
+        var update = false
     }
     private var events = [Event]()
     mutating func cancel() { events.removeAll() }
+
+    private(set) var ready: UUID?
+    func pending(_ id: UUID) -> Bool {
+        events.contains { $0.id == id && !$0.delivered }
+    }
 
     // Full previews wait for the richest signal. Keep only a short-lived hash after delivery.
     mutating func preview(_ source: Source, at now: Date, target: URL? = nil,
                           title: String? = nil, snippet: String? = nil, baseline: Int = 0,
                           web: Web? = nil) -> UUID? {
-        events.removeAll { $0.delivered && now.timeIntervalSince($0.at) > 6 }
+        ready = nil
+        events.removeAll { $0.delivered && now.timeIntervalSince($0.at) > 12 }
         let sender = (source == .title ? title.flatMap(PreviewMode.senderFromTitle) : title)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let name = sender.flatMap { $0.isEmpty || $0 == "Messenger" ? nil : $0 }
-        let body = snippet?.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ") ?? ""
+        let raw = snippet?.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ") ?? ""
+        let body = ["收到新訊息","你收到一則新訊息","new message","you have a new message"].contains(raw.lowercased()) ? "" : raw
         let hash = body.isEmpty ? nil : body.hashValue
         var best: Int?
         var score = 0
-        for (i,e) in events.enumerated() where now.timeIntervalSince(e.at) <= 6 {
+        for (i,e) in events.enumerated() {
+            let upgrade = e.fingerprint == nil && hash != nil && target != nil && target == e.target
+            if now.timeIntervalSince(e.at) > (upgrade ? 12 : 6) { continue }
             let sameChat = target != nil && e.target != nil
             if sameChat && target?.lastPathComponent != e.target?.lastPathComponent { continue }
             let sameName = name != nil && name == e.sender
             if !sameChat && name != nil && e.sender != nil && !sameName { continue }
             let sameText = hash != nil && hash == e.fingerprint
-            if e.sources.contains(source) {
+            if e.sources.contains(source) && !upgrade {
                 if source == .web, let web, e.web?.id == web.id { return nil }
                 if (source == .row || source == .web) && (sameChat || sameName) && sameText { return nil }
                 if source == .title && sameName { return nil }
@@ -116,9 +126,16 @@ struct Fallback {
         if let target { events[i].target = target }
         if let web { events[i].web = web }
         if let name, source == .web || events[i].sender == nil { events[i].sender = name }
+        if events[i].delivered && events[i].fingerprint == nil && hash != nil {
+            events[i].update = true
+            events[i].delivered = false
+        }
         if let hash, !events[i].delivered, source == .web || events[i].snippet == nil {
             events[i].snippet = body
             events[i].fingerprint = hash
+        }
+        if !events[i].delivered && events[i].snippet != nil && (events[i].sender != nil || events[i].update) {
+            ready = events[i].id
         }
         return best == nil ? events[i].id : nil
     }
@@ -167,6 +184,7 @@ struct Fallback {
 
 enum PreviewMode: Int, CaseIterable {
     case hidden, sender, message
+    var allowsCountOnlyNotification: Bool { self != .message }
     var label: String { ["只顯示收到新訊息", "顯示傳送者", "顯示傳送者與訊息內容"][rawValue] }
 
     static func senderFromTitle(_ text: String) -> String? {
@@ -180,8 +198,26 @@ enum PreviewMode: Int, CaseIterable {
             (s ?? "").split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         }
         let name = self == .hidden ? "" : clean(sender)
-        let text = self == .message ? clean(message) : ""
+        let text = self == .message ? clean(message).replacingOccurrences(
+            of: #"^未讀訊息\s*[:：]\s*"#, with: "", options: .regularExpression
+        ) : ""
         return (name.isEmpty ? "Messenger" : String(name.prefix(100)),
                 text.isEmpty ? "收到新訊息" : String(text.prefix(180)) + (text.count > 180 ? "…" : ""))
+    }
+}
+
+struct Profile: Codable {
+    var id: String      // "default" (the original sign-in) or a UUID string
+    var name: String
+}
+
+extension Profile {
+    static func primaryID(_ list: [Profile], saved: String?) -> String {
+        if let saved, list.contains(where: { $0.id == saved }) { return saved }
+        return list.first(where: { $0.name == "本帳" })?.id ?? list.first?.id ?? "default"
+    }
+
+    func notificationLabel(primary: String) -> String? {
+        id == primary ? nil : name
     }
 }

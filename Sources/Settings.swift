@@ -105,6 +105,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
     let removeButton = NSButton(title: "移除…", target: nil, action: nil)
     let renameButton = NSButton(title: "重新命名…", target: nil, action: nil)
     let signOutButton = NSButton(title: "登出…", target: nil, action: nil)
+    let primaryButton = NSButton(title: "設為主要帳號", target: nil, action: nil)
     let switchButton = NSButton(title: "切換到此帳號", target: nil, action: nil)
 
     init(app: AppDelegate) {
@@ -254,11 +255,14 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
                        (signOutButton, #selector(signOutSelected)), (switchButton, #selector(switchSelected))] {
             b.target = self; b.action = a
         }
+        primaryButton.target = self
+        primaryButton.action = #selector(makePrimary)
+        let primaryRow = NSStackView(views: [primaryButton, caption("主要帳號的通知會隱藏帳號名稱，其他帳號仍會顯示。")])
         let buttons = NSStackView(views: [add, removeButton, NSView(), renameButton, signOutButton, switchButton])
         buttons.setHuggingPriority(.defaultLow, for: .horizontal)
 
         let stack = NSStackView(views: [
-            scroll, buttons,
+            scroll, buttons, primaryRow,
             caption("每個帳號有各自的登入資料。新增後在主視窗登入另一個 Facebook 帳號即可。視窗右上角的選單或 ⌥⌘1–9 可快速切換。「登出」會清除登入資料但保留帳號；「移除」會整個刪掉，不影響 Facebook 帳號本身。"),
         ])
         stack.orientation = .vertical
@@ -282,7 +286,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         let p = app.profiles[row]
         let text: String
         if tableColumn?.identifier.rawValue == "name" {
-            text = p.name
+            text = p.name + (p.id == app.primaryProfileId ? "（主要）" : "")
         } else {
             let n = app.sessions[p.id]?.unread ?? 0
             let parts = [p.id == app.current?.id ? "使用中" : nil, n > 0 ? "\(n) 則未讀" : nil].compactMap { $0 }
@@ -303,7 +307,14 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         let p = selectedProfile
         for b in [renameButton, signOutButton] { b.isEnabled = p != nil }
         removeButton.isEnabled = p != nil && app.profiles.count > 1
+        primaryButton.isEnabled = p != nil && p?.id != app.primaryProfileId
         switchButton.isEnabled = p != nil && p?.id != app.current?.id
+    }
+
+    @objc func makePrimary() {
+        guard let profile = selectedProfile else { return }
+        app.primaryProfileId = profile.id
+        refresh()
     }
 
     @objc func switchSelected() { if let p = selectedProfile { app.switchTo(p.id) } }

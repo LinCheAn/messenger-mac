@@ -149,3 +149,52 @@ let webID = duplicateWeb.preview(.web, at:now, target:a, title:"Amy", snippet:"H
 precondition(duplicateWeb.preview(.web, at:now+1, target:a, title:"Amy", snippet:"Hello", web:.init(id:"second",tag:"chat",icon:nil)) == nil)
 precondition(duplicateWeb.take(webID, unread:0)?.snippet == "Hello")
 print("Passed repeated web signal with regenerated notification ID")
+
+precondition(js.evaluateScript("""
+link.querySelector=()=>({textContent:'Demo'});
+rowData.unread=true;rowData.text='未讀訊息：Demo 你好';__messengerScan();__messengerScan();
+hits.length===4 && hits[3].name==='Demo' && hits[3].snippet==='你好'
+""").toBool())
+var late = Fallback()
+let missing = late.preview(.row, at:now, target:a, title:"Amy", snippet:"收到新訊息")!
+precondition(late.ready == nil && late.pending(missing))
+precondition(late.preview(.row, at:now+4, target:a, title:"Amy", snippet:"Hi") == nil)
+precondition(late.ready == missing && late.take(missing, unread:1)?.snippet == "Hi")
+precondition(!late.pending(missing))
+let delayed = late.preview(.row, at:now, target:b, title:"Amy")!
+precondition(late.take(delayed, unread:1)?.snippet == nil)
+precondition(late.preview(.row, at:now+7, target:b, title:"Amy", snippet:"Hello") == nil)
+precondition(late.ready == delayed && late.take(delayed, unread:1)?.update == true)
+precondition(late.take(delayed, unread:1) == nil)
+print("Passed rescan, placeholder, late enrichment and single delivery tests")
+precondition(js.evaluateScript("""
+link.innerText='在線上\\nDemo\\n小明：晚安！ · 1m';
+rowData.text='狀態Demo小明：晚安！';callbacks[0]();
+hits.length===5 && hits[4].snippet==='小明：晚安！'
+""").toBool())
+
+precondition(!PreviewMode.message.allowsCountOnlyNotification)
+precondition(PreviewMode.hidden.allowsCountOnlyNotification)
+precondition(PreviewMode.sender.allowsCountOnlyNotification)
+precondition(js.evaluateScript("""
+__messengerScan(); __messengerScan();
+hits.length===5
+""").toBool())
+precondition(js.evaluateScript("""
+link.innerText='Demo 新訊息'; rowData.text='Demo 新訊息'; __messengerScan();
+hits.length===6 && hits[5].snippet==='新訊息'
+""").toBool())
+print("Passed badge-only policy, repeated scans and subsequent real message")
+precondition(PreviewMode.message.format("群組","未讀訊息: 小明：晚安") == ("群組","小明：晚安"))
+precondition(PreviewMode.message.format("小明"," 未讀訊息 ：你好").body == "你好")
+precondition(PreviewMode.message.format("小明","請看未讀訊息: 你好").body == "請看未讀訊息: 你好")
+print("Passed preview prefix tests")
+let alt = Profile(id:"a", name:"工作")
+let home = Profile(id:"b", name:"本帳")
+precondition(Profile.primaryID([alt,home], saved:nil) == "b")
+precondition(Profile.primaryID([alt,home], saved:"a") == "a")
+precondition(Profile.primaryID([alt], saved:"b") == "a")
+precondition(home.notificationLabel(primary:"b") == nil)
+precondition(alt.notificationLabel(primary:"b") == "工作")
+precondition(home.notificationLabel(primary:"a") == "本帳")
+print("Passed primary account selection, removal and labels")

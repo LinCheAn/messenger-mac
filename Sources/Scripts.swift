@@ -79,13 +79,23 @@ let bridgeJS = """
   // Keep previews in page memory only. Ignore timestamps, initial hydration and scroll-in history.
   const rows = new Map();
   let readyAt = 0, timer;
+  let sampled = false;
+  const tidy = t => t.replace(/[\\u200b\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]/g,'').replace(/\\s+/g,' ').trim();
+  const extract = (text,name) => {
+    if (!name) return '';
+    const i = text.indexOf(name);
+    if (i < 0) return '';
+    return text.slice(i+name.length).trim()
+      .replace(/(?:[·•]\\s*|\\s+)(?:剛剛|現在|now|\\d+\\s*(?:分鐘|小時|天|週|秒|[smhdw])(?:前)?|\\d{1,2}:\\d\\d(?:\\s*[ap]m)?)$/i,'')
+      .replace(/^[\\s·•]+|[\\s·•]+$/g,'').trim();
+  };
   const scan = () => {
     timer = null;
     const links = document.querySelectorAll('a[href*="/messages/t/"],a[href*="/messages/e2ee/t/"]');
     if (!links.length) return;
     const initial = !readyAt;
     if (initial) readyAt = Date.now() + 2500;
-    let position = 0;
+    let position = 0, bodies = 0, oldBodies = 0;
     for (const link of links) {
       const url = new URL(link.href, location.href);
       if (url.origin !== location.origin || !/^\\/messages\\/(?:e2ee\\/)?t\\/\\d{1,32}\\/?$/.test(url.pathname)) continue;
@@ -100,24 +110,33 @@ let bridgeJS = """
       const preview = clean.textContent.trim().replace(/(?:[·•]\\s*)?(?:剛剛|現在|now|\\d+\\s*(?:分鐘|小時|天|週|秒|[smhdw])(?:前)?)$/i,'').trim();
       const key = url.pathname.replace(/\\/$/,'');
       const prev = rows.get(key);
-      const changed = prev ? (!prev.unread || prev.preview !== preview) : (position === 0 && Date.now() >= readyAt);
-      if (!initial && unread && changed && preview && !/(?:你|You)[:：]/i.test(preview)) {
-        const name = row.querySelector('span[dir="auto"],strong,bdi')?.textContent?.trim() || '';
-        const snippet = name && preview.startsWith(name)
-          ? preview.slice(name.length).replace(/^[\\s·•]+/,'').trim() : '';
+      const name = tidy(row.querySelector('span[dir="auto"],strong,bdi,[dir="auto"] > span')?.textContent || '');
+      const visible = tidy(row.innerText || '');
+      const snippet = extract(visible,name) || extract(tidy(preview),name);
+      if (snippet) bodies++;
+      if (name && preview.startsWith(name) && preview.length > name.length) oldBodies++;
+      const signature = snippet || preview;
+      const changed = prev ? (!prev.unread || prev.preview !== signature) : (position === 0 && Date.now() >= readyAt);
+      if (!initial && unread && changed && preview && !/^(?:你|You)[:：]/i.test(snippet)) {
         window.webkit.messageHandlers.row.postMessage({url:url.origin + url.pathname,
           name:name.slice(0,100), snippet:snippet.slice(0,500)});
       }
-      rows.set(key,{unread,preview});
+      rows.set(key,{unread,preview:signature});
       position++;
+    }
+    if (!sampled && position && Date.now() >= readyAt) {
+      sampled = true;
+      window.webkit.messageHandlers.row.postMessage({sample:String(position), bodies:String(bodies), prefix:String(oldBodies)});
     }
     while (rows.size > 500) rows.delete(rows.keys().next().value);
   };
+  window.__messengerScan = () => { if (timer == null) scan(); };
   const watchRows = () => {
     scan();
+    setTimeout(scan,4000);
     new MutationObserver(() => {
       if (timer == null) timer = setTimeout(scan, 250);
-    }).observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['aria-label','href']});
+    }).observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['aria-label','href','class','style']});
   };
   const start = () => {
     watchRows();

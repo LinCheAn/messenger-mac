@@ -37,11 +37,6 @@ func dlog(_ text: String) {
 
 // MARK: - Accounts
 
-struct Profile: Codable {
-    var id: String      // "default" (the original sign-in) or a UUID string
-    var name: String
-}
-
 /// One signed-in account: its own web view and its own website data (cookies).
 @MainActor
 final class Session {
@@ -94,6 +89,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         set { defaults.set(try? JSONEncoder().encode(newValue), forKey: "profiles") }
     }
+    var primaryProfileId: String {
+        get { Profile.primaryID(profiles, saved: defaults.string(forKey: "primaryProfile")) }
+        set { defaults.set(newValue, forKey: "primaryProfile") }
+    }
+
+    func resolvePrimary() {
+        let resolved = primaryProfileId
+        primaryProfileId = resolved
+    }
+
     var currentProfileId: String {
         get { defaults.string(forKey: "currentProfile") ?? "default" }
         set { defaults.set(newValue, forKey: "currentProfile") }
@@ -159,6 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         titlebar = TitlebarControls(app: self)
         window.addTitlebarAccessoryViewController(titlebar)
 
+        resolvePrimary()
         // Load every account so all of them can send notifications.
         for p in profiles { sessions[p.id] = makeSession(p) }
         let start = sessions[currentProfileId] != nil ? currentProfileId : profiles[0].id
@@ -300,6 +306,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         refreshBadge()
         refreshControls()
         if s.unread > old, now.timeIntervalSince(s.createdAt) > 20 {
+            // Badge sync may lag a delivered message by minutes and carries no chat identity.
+            guard previewMode.allowsCountOnlyNotification else {
+                if fallbackNotify && Policy.trustedPage(s.webView.url) {
+                    dlog("badge increase: rescan only")
+                    s.webView.evaluateJavaScript("window.__messengerScan?.()", completionHandler: nil)
+                }
+                return
+            }
             for offset in 0..<min(8, s.unread - old) {
                 enqueue(s, .count, baseline: old + offset)
             }
@@ -308,17 +322,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func enqueuePreview(_ s: Session, _ source: Fallback.Source, target: URL?, title: String?,
                         snippet: String?, baseline: Int = 0, web: Fallback.Web? = nil) {
-        guard let id = s.previews.preview(source, at: Date(), target: target, title: title,
-                                          snippet: snippet, baseline: baseline, web: web) else { return }
+        let pending = s.previews.preview(source, at: Date(), target: target, title: title,
+                                         snippet: snippet, baseline: baseline, web: web)
+        if let ready = s.previews.ready { sendPreview(s, ready) }
+        guard let id = pending, s.previews.pending(id) else { return }
         Task { @MainActor [weak s] in
-            try? await Task.sleep(for: .seconds(2))
-            guard let s, self.sessions[s.id] === s, !s.signingOut,
-                  let e = s.previews.take(id, unread: s.unread),
-                  e.web != nil || self.fallbackNotify, Policy.trustedPage(s.webView.url),
-                  !Policy.reading(e.target, page: s.webView.url, focused: self.isUserLooking(at: s)) else { return }
+            for step in 1...5 {
+                try? await Task.sleep(for: .seconds(1))
+                guard let s, self.sessions[s.id] === s, !s.signingOut,
+                      s.previews.pending(id), Policy.trustedPage(s.webView.url) else { return }
+                if step == 5 { break }
+                s.webView.evaluateJavaScript("window.__messengerScan?.() ", completionHandler: nil)
+            }
+            if let s { self.sendPreview(s, id) }
+        }
+    }
+
+    func sendPreview(_ s: Session, _ id: UUID) {
+        guard let e = s.previews.take(id, unread: s.unread),
+              e.web != nil || fallbackNotify, Policy.trustedPage(s.webView.url),
+              !Policy.reading(e.target, page: s.webView.url, focused: isUserLooking(at: s)) else { return }
+        dlog("preview sources=\(e.sources.map { String(describing: $0) }.sorted()) body=\(e.snippet != nil) update=\(e.update)")
+        let send = {
             self.postNotification(session: s, id: e.web?.id ?? "", tag: e.web?.tag ?? "fallback",
                                   title: e.sender ?? "", body: e.snippet ?? "",
-                                  iconURL: e.web?.icon, target: e.target)
+                                  iconURL: e.update ? nil : e.web?.icon, target: e.target, eventID: id, update: e.update)
+        }
+        if !e.update { send(); return }
+        Task { @MainActor in
+            let delivered = await UNUserNotificationCenter.current().deliveredNotifications()
+            guard delivered.contains(where: { $0.request.identifier == s.id + "|" + id.uuidString }),
+                  self.sessions[s.id] === s, self.previewMode == .message else { return }
+            send()
         }
     }
 
@@ -361,6 +396,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             updateCount(s, title: s.webView.title ?? s.lastTitle)
             return
         case "row":
+            if let stats = message.body as? [String:String], let n = Int(stats["sample"] ?? ""),
+               let b = Int(stats["bodies"] ?? ""), let f = Int(stats["prefix"] ?? "") {
+                dlog("row sample=\(n) bodies=\(b) prefix=\(f)")
+                return
+            }
             guard let row = message.body as? [String:String],
                   let target = Policy.conversation(row["url"]) else { return }
             enqueue(s, .row, target: target, title: row["name"].flatMap { $0.isEmpty ? nil : $0 },
@@ -412,20 +452,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         enqueue(s, .title, title: text)
     }
 
-    func postNotification(session s: Session, id: String, tag: String, title: String, body: String, iconURL: URL?, target: URL? = nil) {
+    func postNotification(session s: Session, id: String, tag: String, title: String, body: String, iconURL: URL?, target: URL? = nil, eventID: UUID? = nil, update: Bool = false) {
         guard !s.signingOut else { return }
         dlog("notification requested")
         let content = UNMutableNotificationContent()
         let mode = previewMode
         let preview = mode.format(title, body)
         content.title = preview.title
-        if profiles.count > 1 { content.subtitle = s.name }   // which account it came to
+        if let label = Profile(id: s.id, name: s.name).notificationLabel(primary: primaryProfileId) { content.subtitle = label }
         content.body = preview.body
-        content.sound = .default
-        content.userInfo = ["jsId": id, "profile": s.id]
+        if !update { content.sound = .default }
+        content.userInfo = ["jsId": id, "profile": s.id, "update": update]
         if let target { content.userInfo["target"] = target.absoluteString }
         content.threadIdentifier = s.id + "|" + tag
-        let identifier = s.id + "|" + UUID().uuidString
+        let identifier = s.id + "|" + (eventID ?? UUID()).uuidString
 
         let token = UUID()
         s.latest[identifier] = token
@@ -469,7 +509,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner, .sound, .list])
+        completionHandler(notification.request.content.userInfo["update"] as? Bool == true ? [.list] : [.banner, .sound, .list])
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
@@ -731,6 +771,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let wasCurrent = s === current
         retire(s)
         profiles = profiles.filter { $0.id != s.id }
+        resolvePrimary()
         sessions[s.id] = nil
         if wasCurrent { switchTo(profiles[0].id) } else { updateWindowTitle(); rebuildAccountsMenu() }
 
