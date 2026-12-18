@@ -7,19 +7,19 @@
 </p>
 
 <p align="center">
-  <a href="#功能">功能</a> ·
-  <a href="#安裝">安裝</a> ·
-  <a href="#帳號與通知">帳號與通知</a> ·
-  <a href="#快捷鍵">快捷鍵</a> ·
-  <a href="#常見問題">常見問題</a> ·
-  <a href="#開發與測試">開發與測試</a>
+  <a href="#features">Features</a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="#accounts--notifications">Accounts &amp; Notifications</a> ·
+  <a href="#keyboard-shortcuts">Keyboard Shortcuts</a> ·
+  <a href="#faq">FAQ</a> ·
+  <a href="#development">Development</a>
 </p>
 
 Messenger for macOS 把 [Facebook 訊息](https://www.facebook.com/messages/) 放進獨立的 Mac 視窗。按下 <kbd>⌘ W</kbd> 就能收起視窗，繼續在背景接收訊息。想看看哪個帳號有新訊息，打開「帳號」選單就能分別查看，Dock 則顯示未讀總數。
 
 這是以 Swift、AppKit 和 WebKit 開發的非官方專案，與 Meta 無隸屬關係。聊天與登入由 Facebook 網頁提供。
 
-## 功能
+## Features
 
 - **多個 Facebook 帳號同時在線**：例如「工作」與「私人」，各自保存登入資料。
 - **標題列帳號切換器**：從視窗右上角的下拉選單直接切換帳號。
@@ -29,19 +29,19 @@ Messenger for macOS 把 [Facebook 訊息](https://www.facebook.com/messages/) �
 - **Dock 未讀數**：加總所有帳號的未讀聊天數，並扣除一般 Facebook 通知。
 - **精簡介面**：隱藏 Facebook 頂部列，畫面只留聊天內容。
 
-## 安裝
+## Installation
 
 適用於 **Apple Silicon（M 系列）與 macOS 14 以上版本**。不需安裝 Xcode。
 
 **[下載 Messenger-arm64.dmg](https://github.com/LinCheAn/messenger-mac/releases/latest/download/Messenger-arm64.dmg)** · [查看發布紀錄](https://github.com/LinCheAn/messenger-mac/releases)
 
-首次發布前，請依下方「開發與測試」自行建置。發布後，打開 DMG，將 Messenger 拖到 Applications，再從「應用程式」開啟。更新前請先按 <kbd>⌘ Q</kbd> 結束舊版。
+首次發布前，請依下方 [Development](#development) 自行建置。發布後，打開 DMG，將 Messenger 拖到 Applications，再從「應用程式」開啟。更新前請先按 <kbd>⌘ Q</kbd> 結束舊版。
 
 請查看發布紀錄中的公證狀態。未經 Apple 公證的版本可能被 macOS 阻擋。
 
 開啟 Messenger，登入 Facebook 並允許 macOS 通知。點視窗右上角的齒輪（或按 <kbd>⌘ ,</kbd>）打開設定，按 **傳送測試通知**，確認能收到一則測試訊息通知。通知要顯示多少內容，可以在同一頁的「通知內容」選擇。
 
-## 帳號與通知
+## Accounts & Notifications
 
 | 想做什麼 | 操作方式 |
 | --- | --- |
@@ -52,7 +52,7 @@ Messenger for macOS 把 [Facebook 訊息](https://www.facebook.com/messages/) �
 
 一般外部連結會交給預設瀏覽器開啟，下載的附件會存到「下載項目」。視訊或語音通話需要相機或麥克風權限，請依提示允許。
 
-## 快捷鍵
+## Keyboard Shortcuts
 
 | 快捷鍵 | 功能 |
 | --- | --- |
@@ -64,7 +64,7 @@ Messenger for macOS 把 [Facebook 訊息](https://www.facebook.com/messages/) �
 | <kbd>⌘ W</kbd> | 隱藏主視窗，保留背景收訊 |
 | <kbd>⌘ Q</kbd> | 結束 App，停止背景收訊 |
 
-## 常見問題
+## FAQ
 
 <details>
 <summary><strong>測試通知和聊天通知都收不到，該從哪裡檢查？</strong></summary>
@@ -101,15 +101,15 @@ App 從網頁標題讀取數字，再扣除能辨識的一般 Facebook 通知。
 
 </details>
 
-## 隱私與權限
+## Privacy & Permissions
 
 - **診斷紀錄**存放在 `~/Library/Logs/Messenger/events.log`，記錄啟動、權限與通知狀態，不寫入帳號名稱或訊息內文。舊版的 `debug.log` 可能仍含私人訊息，新版不會讀取或刪除它。回報問題時請勿直接上傳舊紀錄。
 - **網頁通知**只接受指定 Facebook 與 Messenger 網域的 HTTPS 主頁面。大頭貼只從限定來源下載，逾時就改送純文字通知。
 - **影音權限**由 WebKit 提示。嵌入頁面或未列入允許清單的網域可能無法使用通話功能。
 
-## 開發與測試
+## Development
 
-### 從原始碼建置
+### Build from Source
 
 需要 **macOS 14 或以上版本**及 **Xcode Command Line Tools**。如果還沒裝過開發工具，請先在「終端機」執行 `xcode-select --install`，等安裝完成後再繼續。
 
@@ -124,7 +124,7 @@ open build
 
 如果已經下載專案，直接在專案目錄執行最後兩行即可。每次建置都會清空並重建 `build/`。
 
-### 打包與發布
+### Packaging & Release
 
 執行 `./package.sh` 產生 `build/Messenger-arm64.dmg`。預設使用本機簽章。若已設定 Developer ID Application 憑證及 notarytool 鑰匙圈描述檔，請設定環境變數 `SIGN_IDENTITY` 和 `NOTARY_PROFILE` 再執行。
 
@@ -133,7 +133,7 @@ open build
 - `CERT_P12_BASE64` 和 `CERT_PASSWORD` 為含私鑰的 Developer ID Application 憑證檔（Base64 編碼的 .p12）與匯出密碼。
 - `APPLE_ID`、`APPLE_TEAM_ID` 和 `APPLE_APP_PASSWORD` 為 Apple 帳號、團隊 ID 和 App 專用密碼。
 
-### 測試與架構
+### Testing & Architecture
 
 在專案根目錄執行 `./test.sh`，即可測試網頁來源、聊天網址、未讀加總、通知去重與 JavaScript 點擊事件。實際背景收訊和通話仍需登入後驗證。
 
