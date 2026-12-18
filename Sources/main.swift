@@ -79,6 +79,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var accountsMenu = NSMenu(title: "帳號")
     var activity: NSObjectProtocol?
     var titleTimer: Timer?
+    var titlebar: TitlebarControls!
+    var settings: SettingsWindowController?
 
     let defaults = UserDefaults.standard
 
@@ -154,6 +156,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.delegate = self
         if !window.setFrameUsingName("MainWindow") { window.center() }
         window.setFrameAutosaveName("MainWindow")
+        titlebar = TitlebarControls(app: self)
+        window.addTitlebarAccessoryViewController(titlebar)
 
         // Load every account so all of them can send notifications.
         for p in profiles { sessions[p.id] = makeSession(p) }
@@ -294,6 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         guard old != s.unread else { return }
         refreshBadge()
+        refreshControls()
         if s.unread > old, now.timeIntervalSince(s.createdAt) > 20 {
             for offset in 0..<min(8, s.unread - old) {
                 enqueue(s, .count, baseline: old + offset)
@@ -660,12 +665,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         switchTo(p.id)
     }
 
-    @objc func renameAccount() {
-        guard let name = prompt(title: "重新命名帳號", message: "", defaultValue: current.name) else { return }
+    @objc func renameAccount() { renameProfile(current.id) }
+    @objc func signOutAccount() { signOutProfile(current.id) }
+    @objc func removeAccount() { removeProfile(current.id) }
+
+    func renameProfile(_ id: String) {
+        guard let s = sessions[id],
+              let name = prompt(title: "重新命名帳號", message: "", defaultValue: s.name) else { return }
         var list = profiles
-        if let i = list.firstIndex(where: { $0.id == current.id }) { list[i].name = name }
+        if let i = list.firstIndex(where: { $0.id == id }) { list[i].name = name }
         profiles = list
-        current.name = name
+        s.name = name
         updateWindowTitle()
         rebuildAccountsMenu()
     }
@@ -689,12 +699,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
     }
 
-    @objc func signOutAccount() {
-        guard !current.signingOut else { return }
-        guard confirm("登出「\(current.name)」？",
+    func signOutProfile(_ id: String) {
+        guard let s = sessions[id], !s.signingOut else { return }
+        guard confirm("登出「\(s.name)」？",
                       "會清除這個帳號在 App 裡的登入資料，之後可以在視窗裡重新登入（也可以換成別的 Facebook 帳號）。",
                       button: "登出") else { return }
-        let s = current!
         retire(s)
         s.webView.stopLoading()
         s.webView.configuration.websiteDataStore.removeData(
@@ -703,26 +712,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 guard self.sessions[s.id] === s else { return }
                 let replacement = self.makeSession(Profile(id: s.id, name: s.name))
                 self.sessions[s.id] = replacement
-                if self.current === s { self.switchTo(s.id) }
+                if self.current === s { self.switchTo(s.id) } else { self.rebuildAccountsMenu() }
             }
         }
     }
 
-    @objc func removeAccount() {
+    func removeProfile(_ id: String) {
+        guard let s = sessions[id] else { return }
         guard profiles.count > 1 else {
             NSAlert(error: NSError(domain: "Messenger", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "至少要保留一個帳號。想換帳號的話請用「登出目前帳號」。"])).runModal()
             return
         }
-        guard confirm("移除「\(current.name)」？",
+        guard confirm("移除「\(s.name)」？",
                       "會從 App 移除這個帳號並刪除它在 App 裡的登入資料，不會影響你的 Facebook 帳號本身。",
                       button: "移除") else { return }
-        let s = current!
         let store = s.webView.configuration.websiteDataStore
+        let wasCurrent = s === current
         retire(s)
         profiles = profiles.filter { $0.id != s.id }
         sessions[s.id] = nil
-        switchTo(profiles[0].id)
+        if wasCurrent { switchTo(profiles[0].id) } else { updateWindowTitle(); rebuildAccountsMenu() }
 
         store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
         if let uuid = UUID(uuidString: s.id) {
@@ -748,17 +758,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "關於 Messenger", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "精簡介面（隱藏 Facebook 頂部列）", action: #selector(toggleCompact), keyEquivalent: "").target = self
-        appMenu.addItem(withTitle: "依聊天列表與未讀數補發通知", action: #selector(toggleFallback), keyEquivalent: "").target = self
-        let previewMenu = NSMenu(title: "通知預覽")
-        for mode in PreviewMode.allCases {
-            let item = previewMenu.addItem(withTitle: mode.label, action: #selector(selectPreview(_:)), keyEquivalent: "")
-            item.tag = mode.rawValue
-            item.target = self
-        }
-        appMenu.addItem(withTitle: "通知預覽", action: nil, keyEquivalent: "").submenu = previewMenu
-        appMenu.addItem(withTitle: "傳送測試通知", action: #selector(testNotification), keyEquivalent: "").target = self
-        appMenu.addItem(withTitle: "打開診斷紀錄", action: #selector(openLog), keyEquivalent: "").target = self
+        appMenu.addItem(withTitle: "設定…", action: #selector(openSettings), keyEquivalent: ",").target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "隱藏 Messenger", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "結束 Messenger", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -819,6 +819,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         accountsMenu.addItem(withTitle: "重新命名目前帳號…", action: #selector(renameAccount), keyEquivalent: "").target = self
         accountsMenu.addItem(withTitle: "登出目前帳號…", action: #selector(signOutAccount), keyEquivalent: "").target = self
         accountsMenu.addItem(withTitle: "移除目前帳號…", action: #selector(removeAccount), keyEquivalent: "").target = self
+        accountsMenu.addItem(.separator())
+        accountsMenu.addItem(withTitle: "管理帳號…", action: #selector(manageAccounts), keyEquivalent: "").target = self
+        refreshControls()
+    }
+
+    /// Keeps the title-bar account switcher and the Settings window in step with the app.
+    func refreshControls() {
+        titlebar?.refresh()
+        if settings?.window?.isVisible == true { settings?.refresh() }
+    }
+
+    @objc func openSettings() { showSettings(tab: 0) }
+    @objc func manageAccounts() { showSettings(tab: 1) }
+    func showSettings(tab: Int) {
+        if settings == nil { settings = SettingsWindowController(app: self) }
+        settings?.show(tab: tab)
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -826,34 +842,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == #selector(selectPreview(_:)) {
-            menuItem.state = menuItem.tag == previewMode.rawValue ? .on : .off
-        } else if menuItem.action == #selector(toggleCompact) {
-            menuItem.state = compact ? .on : .off
-        } else if menuItem.action == #selector(toggleFallback) {
-            menuItem.state = fallbackNotify ? .on : .off
-        } else if menuItem.action == #selector(removeAccount) {
+        if menuItem.action == #selector(removeAccount) {
             return profiles.count > 1
         }
         return true
     }
 
-    @objc func toggleCompact() {
-        compact.toggle()
+    func setCompact(_ on: Bool) {
+        guard on != compact else { return }
+        compact = on
         for s in sessions.values {
             installUserScripts(s.webView.configuration.userContentController)
             s.webView.reload()
         }
     }
 
-    @objc func toggleFallback() {
-        fallbackNotify.toggle()
-        if !fallbackNotify { for s in sessions.values { s.fallback.cancel() } }
+    func setFallback(_ on: Bool) {
+        fallbackNotify = on
+        if !on { for s in sessions.values { s.fallback.cancel() } }
     }
 
-    @objc func selectPreview(_ item: NSMenuItem) {
-        if let mode = PreviewMode(rawValue: item.tag) { previewMode = mode }
-    }
+    func setPreviewMode(_ mode: PreviewMode) { previewMode = mode }
 
     @objc func testNotification() {
         postNotification(session: current, id: UUID().uuidString, tag: "", title: "小明（測試）",
@@ -873,8 +882,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func zoomOut() { setZoom(max(zoom - 0.1, 0.6)) }
     @objc func zoomReset() { setZoom(1.0) }
     func setZoom(_ z: Double) {
+        let z = (min(max(z, 0.6), 2.0) * 10).rounded() / 10
         zoom = z
         for s in sessions.values { s.webView.pageZoom = z }
+        refreshControls()
     }
 }
 

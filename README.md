@@ -28,7 +28,7 @@ Messenger for macOS 把 [Facebook 訊息](https://www.facebook.com/messages/) �
 
 請查看發布紀錄中的公證狀態。未經 Apple 公證的版本可能被 macOS 阻擋。
 
-開啟 Messenger，登入 Facebook 並允許 macOS 通知。從選單列選擇 **Messenger → 傳送測試通知**，確認能收到「通知運作正常 ✓」。
+開啟 Messenger，登入 Facebook 並允許 macOS 通知。點視窗右上角的齒輪（或按 <kbd>⌘ ,</kbd>）打開設定，按 **傳送測試通知**，確認能收到一則測試訊息通知。通知要顯示多少內容，可以在同一頁的「通知內容」選擇。
 
 ## 帳號與通知
 
@@ -36,7 +36,7 @@ Messenger for macOS 把 [Facebook 訊息](https://www.facebook.com/messages/) �
 | --- | --- |
 | 同時使用兩個帳號 | 選擇「帳號 → 新增帳號…」，取名為「工作」或「私人」，再登入另一個 Facebook 帳號。每個帳號各自保存登入資料。 |
 | 辨認訊息來自哪個帳號 | 有多個帳號時，通知副標題會顯示帳號名稱。點一下通知即可切換帳號。 |
-| 只看聊天內容 | 預設會隱藏 Facebook 頂部列。需要用到它時，取消勾選「Messenger → 精簡介面」。 |
+| 只看聊天內容 | 預設會隱藏 Facebook 頂部列。需要用到它時，到「設定 → 一般」取消勾選「精簡介面」。 |
 | 登出或移除帳號 | 「登出」會清除登入資料並保留帳號位置。「移除」也會從選單刪除該項目，至少會保留一個帳號位置。 |
 
 一般外部連結會交給預設瀏覽器開啟，下載的附件會存到「下載項目」。視訊或語音通話需要相機或麥克風權限，請依提示允許。
@@ -58,12 +58,12 @@ Messenger for macOS 把 [Facebook 訊息](https://www.facebook.com/messages/) �
 <details>
 <summary><strong>測試通知和聊天通知都收不到，該從哪裡檢查？</strong></summary>
 
-先執行「Messenger → 傳送測試通知」。
+先在「設定 → 一般」按「傳送測試通知」。
 
 - **測試通知也沒出現**：到「系統設定 → 通知 → Messenger」確認允許通知，並檢查專注模式。
 - **只有聊天通知沒出現**：檢查 Facebook 訊息設定中的桌面通知，然後按 <kbd>⌘ W</kbd> 收起視窗再測試。當你正在使用該帳號的主視窗時，App 會略過這個帳號的聊天通知。
 
-需要進一步排查時，可從「Messenger → 打開診斷紀錄」查看通知權限與送出狀態。
+需要進一步排查時，可從「設定 → 一般 → 打開診斷紀錄」查看通知權限與送出狀態。
 
 </details>
 
@@ -72,7 +72,7 @@ Messenger for macOS 把 [Facebook 訊息](https://www.facebook.com/messages/) �
 
 網頁提供的通知通常能透過原本的點擊事件開啟對話。重新整理後，若事件已失效，App 會嘗試使用通知提供的有效聊天網址。
 
-如果網頁沒有送出通知，App 會等待約兩秒，再依標題或未讀數變化補發提醒。這類提醒沒有聊天室連結。若經常收到重複提醒，可以取消勾選「Messenger → 未讀數增加時補發通知」。
+如果網頁沒有送出通知，App 會等待約兩秒，再依標題或未讀數變化補發提醒。這類提醒沒有聊天室連結。若經常收到重複提醒，可以到「設定 → 一般」取消勾選「補發通知」。
 
 </details>
 
@@ -129,6 +129,7 @@ open build
 | 檔案 | 用途 |
 | --- | --- |
 | [main.swift](Sources/main.swift) | 視窗、帳號、選單、通知與 Dock 徽章 |
+| [Settings.swift](Sources/Settings.swift) | 標題列帳號切換、齒輪按鈕與設定視窗 |
 | [Scripts.swift](Sources/Scripts.swift) | 網頁通知、標題監聽與精簡介面 |
 | [Policy.swift](Sources/Policy.swift) | 來源驗證、聊天網址與補發通知規則 |
 | [Avatar.swift](Sources/Avatar.swift) | 通知大頭貼下載與附件處理 |
