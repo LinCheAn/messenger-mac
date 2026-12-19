@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>工作和私人帳號同時在線，從 Mac 的通知直接回到對話。</strong>
+  <strong>A lightweight, unofficial Facebook Messenger client for macOS.</strong>
 </p>
 
 <p align="center">
@@ -15,9 +15,9 @@
   <a href="#development">Development</a>
 </p>
 
-Messenger for macOS 把 [Facebook 訊息](https://www.facebook.com/messages/) 放進獨立的 Mac 視窗。按下 <kbd>⌘ W</kbd> 就能收起視窗，繼續在背景接收訊息。想看看哪個帳號有新訊息，打開「帳號」選單就能分別查看，Dock 則顯示未讀總數。
+Stay signed in to multiple accounts, receive native notifications, and jump straight into conversations without opening your browser. Keep receiving messages in the background and track unread conversations directly from your Dock.
 
-這是以 Swift、AppKit 和 WebKit 開發的非官方專案，與 Meta 無隸屬關係。聊天與登入由 Facebook 網頁提供。
+Built with Swift, AppKit, and WebKit. This project is not affiliated with Meta.
 
 ## Features
 
