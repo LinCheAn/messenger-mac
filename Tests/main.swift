@@ -75,7 +75,7 @@ var setInterval=()=>{}, setTimeout=f=>{f();return null};
 var link={href:location.origin+'/messages/t/456',closest(){return this},
  getAttribute(){return rowData.unread?'未讀訊息':''},
  querySelectorAll(){return []}, querySelector(){return null},
- cloneNode(){return {textContent:rowData.text,querySelectorAll(){return []}}}};
+ cloneNode(){return {textContent:rowData.text,querySelector:link.querySelector,querySelectorAll(){return []}}}};
 document={title:'Facebook',readyState:'complete',querySelectorAll:q=>q.startsWith('a[')?[link]:[]};
 webkit.messageHandlers.row={postMessage:x=>hits.push(x)};
 webkit.messageHandlers.title=webkit.messageHandlers.bell={postMessage(){}};
@@ -198,3 +198,24 @@ precondition(home.notificationLabel(primary:"b") == nil)
 precondition(alt.notificationLabel(primary:"b") == "工作")
 precondition(home.notificationLabel(primary:"a") == "本帳")
 print("Passed primary account selection, removal and labels")
+
+precondition(js.evaluateScript("""
+link.querySelector=()=>({textContent:'小明'});
+link.innerText='小明 對你的訊息表示了回應';
+var startHits=hits.length, reaction='❤️';
+link.cloneNode=()=>({
+ textContent:'小明對你的訊息表示了回應', querySelector:link.querySelector,
+ querySelectorAll(q){
+   if (!q.startsWith('img')) return [];
+   return ['小明的大頭貼照',reaction].map(label=>({
+     getAttribute:key=>key==='alt'?label:'',
+     replaceWith:value=>{this.textContent+=value}
+   }));
+ }
+});
+callbacks[0]();callbacks[0]();
+reaction='👩🏽‍💻';callbacks[0]();
+hits.length===startHits+2 && hits[startHits].snippet==='對你的訊息表示了回應❤️' &&
+hits[startHits+1].snippet==='對你的訊息表示了回應👩🏽‍💻'
+""").toBool())
+print("Passed image reaction and emoji-only change tests")

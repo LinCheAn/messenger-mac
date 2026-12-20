@@ -89,6 +89,8 @@ let bridgeJS = """
       .replace(/(?:[·•]\\s*|\\s+)(?:剛剛|現在|now|\\d+\\s*(?:分鐘|小時|天|週|秒|[smhdw])(?:前)?|\\d{1,2}:\\d\\d(?:\\s*[ap]m)?)$/i,'')
       .replace(/^[\\s·•]+|[\\s·•]+$/g,'').trim();
   };
+  // Messenger renders some reactions as images. Only accept emoji labels, never avatar descriptions.
+  const emojiLabel = /^(?=[\\p{Extended_Pictographic}\\p{Regional_Indicator}]|[#*0-9]\\uFE0F?\\u20E3)[\\p{Emoji}\\p{Emoji_Component}]+$/u;
   const scan = () => {
     timer = null;
     const links = document.querySelectorAll('a[href*="/messages/t/"],a[href*="/messages/e2ee/t/"]');
@@ -107,11 +109,16 @@ let bridgeJS = """
           (x.parentElement?.closest('a') === link) && x !== row.querySelector('span[dir="auto"]'));
       const clean = row.cloneNode(true);
       clean.querySelectorAll('time,abbr,[data-visualcompletion="ignore-dynamic"]').forEach(x => x.remove());
+      let hasEmoji = false;
+      clean.querySelectorAll('img[alt],img[aria-label],[role="img"][aria-label]').forEach(image => {
+        const label = (image.getAttribute('alt') || image.getAttribute('aria-label') || '').trim();
+        if (emojiLabel.test(label)) { image.replaceWith(label); hasEmoji = true; }
+      });
       const preview = clean.textContent.trim().replace(/(?:[·•]\\s*)?(?:剛剛|現在|now|\\d+\\s*(?:分鐘|小時|天|週|秒|[smhdw])(?:前)?)$/i,'').trim();
       const key = url.pathname.replace(/\\/$/,'');
       const prev = rows.get(key);
-      const name = tidy(row.querySelector('span[dir="auto"],strong,bdi,[dir="auto"] > span')?.textContent || '');
-      const visible = tidy(row.innerText || '');
+      const name = tidy(clean.querySelector('span[dir="auto"],strong,bdi,[dir="auto"] > span')?.textContent || '');
+      const visible = hasEmoji ? '' : tidy(row.innerText || '');
       const snippet = extract(visible,name) || extract(tidy(preview),name);
       if (snippet) bodies++;
       if (name && preview.startsWith(name) && preview.length > name.length) oldBodies++;
@@ -136,7 +143,7 @@ let bridgeJS = """
     setTimeout(scan,4000);
     new MutationObserver(() => {
       if (timer == null) timer = setTimeout(scan, 250);
-    }).observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['aria-label','href','class','style']});
+    }).observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['aria-label','alt','href','class','style']});
   };
   const start = () => {
     watchRows();
