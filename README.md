@@ -12,7 +12,7 @@
   <a href="#accounts--notifications">Accounts &amp; Notifications</a> ·
   <a href="#keyboard-shortcuts">Keyboard Shortcuts</a> ·
   <a href="#faq">FAQ</a> ·
-  <a href="#development">Development</a>
+  <a href="#changelog">Changelog</a>
 </p>
 
 Stay signed in to multiple accounts, receive native notifications, and jump straight into conversations without opening your browser. Keep receiving messages in the background and track unread conversations directly from your Dock.
@@ -108,62 +108,48 @@ App 從網頁標題讀取數字，再扣除能辨識的一般 Facebook 通知。
 - **網頁通知**只接受指定 Facebook 與 Messenger 網域的 HTTPS 主頁面。大頭貼只從限定來源下載，逾時就改送純文字通知。
 - **影音權限**由 WebKit 提示。嵌入頁面或未列入允許清單的網域可能無法使用通話功能。
 
-## Development
+## Changelog
 
-### Build from Source
+<details>
+<summary><strong>v1.7.0</strong> · 自動檢查更新、加快通知跳轉</summary>
 
-需要 **macOS 14 或以上版本**及 **Xcode Command Line Tools**。如果還沒裝過開發工具，請先在「終端機」執行 `xcode-select --install`，等安裝完成後再繼續。
+每天自動檢查新版，也可以從「Messenger」選單手動檢查。點通知時會優先從已載入的聊天列表開啟對話，若已在該聊天室，畫面會保持不變。
 
+</details>
 
+<details>
+<summary><strong>v1.6.1</strong> · 修正通知漏顯示表情符號</summary>
 
-```bash
-git clone https://github.com/LinCheAn/messenger-mac.git
-cd messenger-mac
-./build.sh
-open build
-```
+收到訊息回應時，通知預覽會顯示對方使用的表情符號。
 
-如果已經下載專案，直接在專案目錄執行最後兩行即可。每次建置都會清空並重建 `build/`。
+</details>
 
-### 檢查更新
+<details>
+<summary><strong>v1.6.0</strong> · 可指定主要帳號</summary>
 
-從 1.7.0 起，選「Messenger → 檢查更新…」查看最新正式版及發布說明。預設每 24 小時由 Sparkle 自動檢查，可在「設定 → 一般」關閉。確認安裝後由 Sparkle 替換程式並重新啟動。舊版需先手動安裝一次。首次建置會下載並校驗 Sparkle 2.11.0，快取在 `.sparkle/`。
+設為主要帳號後，該帳號的通知會隱藏帳號名稱，其他帳號仍會顯示。這個版本也改善了訊息預覽。
 
-### Packaging & Release
+</details>
 
-發布前須先在 GitHub Actions 設定 repository secret `SPARKLE_PRIVATE_KEY`，對應 Info.plist 的 SUPublicEDKey。私鑰保存在本機登入鑰匙圈，帳號為 `local.linchean.messenger-mac`。在已登入並有管理權限的 GitHub CLI 環境，可用以下指令設定。請勿將私鑰貼到聊天、提交到版本庫或寫入日誌。
+<details>
+<summary><strong>v1.4.0</strong> · 在標題列切換帳號與開啟設定</summary>
 
-```bash
-(
-  set -e
-  umask 077
-  tmp=$(mktemp -d)
-  trap 'rm -f "$tmp/key"; rmdir "$tmp"' EXIT
-  .sparkle/2.11.0/bin/generate_keys --account local.linchean.messenger-mac -x "$tmp/key"
-  gh secret set SPARKLE_PRIVATE_KEY --repo LinCheAn/messenger-mac < "$tmp/key"
-)
-```
+從視窗右上角的下拉選單切換帳號，或點齒輪開啟獨立的設定視窗。
 
-工作流程優先採用 releases/v版本號.md，未提供時由 GitHub 產生說明，驗證簽章後同時發布 DMG 和 appcast.xml。正式版依標籤換算 CFBundleVersion，次版本號和修訂號各限三位數。本機測試可執行 `./package.sh`，將說明存到 `build/notes.txt` 後執行 `bash appcast.sh`。第一次含 appcast.xml 的正式版上線前，檢查更新可能會回報找不到清單。
+</details>
 
-執行 `./package.sh` 產生 `build/Messenger-arm64.dmg`。預設使用本機簽章。若已設定 Developer ID Application 憑證及 notarytool 鑰匙圈描述檔，請設定環境變數 `SIGN_IDENTITY` 和 `NOTARY_PROFILE` 再執行。
+<details>
+<summary><strong>v1.3.0</strong> · 調整通知隱私、減少重複通知</summary>
 
-推送格式為 `v1.0.0` 的版本標籤後，GitHub Actions 會執行測試、打包並建立 GitHub Release。預設發布未公證版本。若需公證，請在推送標籤前設定下列 Actions secrets，並將 Actions 變數 `APPLE_SIGNING` 設為 `true`。啟用後簽章或公證失敗會中止發布。
+可以控制通知預覽要顯示多少訊息內容，也減少了同一則訊息重複跳出通知的情況。
 
-- `CERT_P12_BASE64` 和 `CERT_PASSWORD` 為含私鑰的 Developer ID Application 憑證檔（Base64 編碼的 .p12）與匯出密碼。
-- `APPLE_ID`、`APPLE_TEAM_ID` 和 `APPLE_APP_PASSWORD` 為 Apple 帳號、團隊 ID 和 App 專用密碼。
+</details>
 
-### Testing & Architecture
+<details>
+<summary><strong>v1.0.0</strong> · 提供 Apple Silicon 安裝檔</summary>
 
-在專案根目錄執行 `./test.sh`，即可測試網頁來源、聊天網址、未讀加總、通知去重與 JavaScript 點擊事件。實際背景收訊和通話仍需登入後驗證。
+下載 DMG 後，將 Messenger 拖到「應用程式」即可安裝。
 
-| 檔案 | 用途 |
-| --- | --- |
-| [main.swift](Sources/main.swift) | 視窗、帳號、選單、通知與 Dock 徽章 |
-| [Settings.swift](Sources/Settings.swift) | 標題列帳號切換、齒輪按鈕與設定視窗 |
-| [Scripts.swift](Sources/Scripts.swift) | 網頁通知、標題監聽與精簡介面 |
-| [Policy.swift](Sources/Policy.swift) | 來源驗證、聊天網址與補發通知規則 |
-| [Avatar.swift](Sources/Avatar.swift) | 通知大頭貼下載與附件處理 |
-| [Tests/main.swift](Tests/main.swift) | 自動化測試 |
+</details>
 
-標題改變時會立即更新未讀數，另每 5 秒核對一次。一般通知數會在標題變動時及每 15 秒檢查。為維持背景收訊，專案仍使用一項非公開的 WebKit 偏好設定，更新 macOS 後可能失效。
+[查看所有 GitHub Releases](https://github.com/LinCheAn/messenger-mac/releases) · [建置、測試與發布指南](DEVELOPMENT.md)
