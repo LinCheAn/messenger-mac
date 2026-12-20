@@ -31,7 +31,12 @@ final class TitlebarControls: NSTitlebarAccessoryViewController {
         gear.isBordered = false
         gear.toolTip = "設定（⌘,）"
 
-        let stack = NSStackView(views: [accountPopup, gear])
+        let sidebar = NSButton(image: NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: "切換聊天室資訊欄")!,
+                               target: app, action: #selector(AppDelegate.toggleChatInfo))
+        sidebar.isBordered = false
+        sidebar.toolTip = "顯示或隱藏聊天室資訊欄"
+
+        let stack = NSStackView(views: [accountPopup, sidebar, gear])
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
 

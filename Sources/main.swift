@@ -263,6 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func installUserScripts(_ ucc: WKUserContentController) {
         ucc.removeAllUserScripts()
         ucc.addUserScript(WKUserScript(source: bridgeJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        ucc.addUserScript(WKUserScript(source: chatInfoJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         if compact {
             ucc.addUserScript(WKUserScript(source: compactJS(), injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
@@ -937,3 +938,12 @@ let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.regular)
 app.run()
+
+extension AppDelegate {
+    @objc func toggleChatInfo() {
+        guard let web = current?.webView, Policy.trustedPage(web.url) else { return }
+        web.evaluateJavaScript(toggleChatInfoJS) { result, _ in
+            if result as? Bool != true { NSSound.beep() }
+        }
+    }
+}

@@ -195,3 +195,72 @@ func compactJS() -> String {
     })();
     """
 }
+
+/// Use Messenger's own header control so it also resizes the message area.
+let toggleChatInfoJS = "window.__messengerToggleChatInfo?.() === true"
+
+let chatInfoJS = """
+(() => {
+  if (location.protocol !== 'https:' || location.port || !\(Policy.hosts).includes(location.hostname)) return;
+  const key = 'local.linchean.messenger-mac.chatInfoExpanded';
+  const selector = '[aria-expanded][role="button"],button[aria-expanded]';
+  const labels = /^(對話資料|对话资料|对话详情|Conversation information|Conversation info|Conversation details|Chat details)$/i;
+  const matches = el => labels.test(el.getAttribute('aria-label'));
+  function findButton() {
+    if (!location.pathname.startsWith('/messages/')) return;
+    for (const el of document.querySelectorAll(selector)) {
+      if (matches(el) && el.getClientRects().length) return el;
+    }
+  }
+  window.__messengerToggleChatInfo = () => {
+    const button = findButton();
+    if (!button) return false;
+    button.click();
+    return true;
+  };
+
+  // Each account has its own persistent WKWebsiteDataStore.
+  let desired = null;
+  try { desired = localStorage.getItem(key); } catch {}
+  function remember(value) {
+    desired = value;
+    try { localStorage.setItem(key, value); } catch {}
+  }
+  // Capture both the title bar click and direct clicks before React updates aria-expanded.
+  let restoring = false, lastAttempt = '', pending = false;
+  document.addEventListener('click', event => {
+    if (restoring || !location.pathname.startsWith('/messages/')) return;
+    const button = event.target.closest?.(selector);
+    if (!button || !matches(button)) return;
+    lastAttempt = '';
+    remember(String(button.getAttribute('aria-expanded') !== 'true'));
+  }, true);
+
+  function restore() {
+    pending = false;
+    const button = findButton();
+    if (!button) return;
+    const actual = button.getAttribute('aria-expanded');
+    if (desired === null) remember(actual);
+    if (actual === desired) {
+      lastAttempt = '';
+      return;
+    }
+    // Avoid repeated clicks while Messenger is still rendering the same state.
+    if (lastAttempt === location.pathname) return;
+    lastAttempt = location.pathname;
+    restoring = true;
+    try { button.click(); } finally { restoring = false; }
+  }
+  function schedule() {
+    if (pending) return;
+    pending = true;
+    setTimeout(restore, 120);
+  }
+  new MutationObserver(schedule).observe(document.documentElement, {
+    childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded']
+  });
+  window.addEventListener('pageshow', schedule);
+  schedule();
+})();
+"""

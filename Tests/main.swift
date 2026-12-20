@@ -236,3 +236,43 @@ hits.length===startHits+2 && hits[startHits].snippet==='對你的訊息表示了
 hits[startHits+1].snippet==='對你的訊息表示了回應👩🏽‍💻'
 """).toBool())
 print("Passed image reaction and emoji-only change tests")
+
+let sidebar = JSContext()!
+sidebar.evaluateScript("""
+var window = this, location = {protocol:'https:', hostname:'www.facebook.com', pathname:'/messages/e2ee/t/123/'};
+var expanded = true, hits = 0, saved = null, capture, schedule, flush;
+var localStorage = {getItem: () => saved, setItem: (_, v) => saved = v};
+function setTimeout(fn) { flush = fn; }
+function addEventListener() {}
+function MutationObserver(fn) { schedule = fn; this.observe = () => {}; }
+const control = (label, visible) => ({
+  getAttribute: key => key === 'aria-expanded' ? String(expanded) : label,
+  getClientRects: () => visible ? [1] : [],
+  closest() { return this; },
+  click() { capture({target:this}); expanded = !expanded; hits++; }
+});
+const header = control('對話資料', true);
+var document = {
+  addEventListener: (_, fn) => capture = fn,
+  querySelectorAll: () => [control('聊天室資訊', true), control('對話資料', false), header]
+};
+""")
+func checkSidebar(_ script: String) {
+    precondition(sidebar.evaluateScript(script).toBool(), script)
+}
+sidebar.evaluateScript(chatInfoJS)
+checkSidebar("flush(); saved === 'true' && hits === 0")
+checkSidebar(toggleChatInfoJS)
+checkSidebar("saved === 'false' && !expanded && hits === 1")
+checkSidebar("location.pathname='/messages/t/456'; expanded=true; schedule(); flush(); !expanded && hits === 2")
+checkSidebar("schedule(); flush(); hits === 2 && saved === 'false'")
+sidebar.evaluateScript("expanded=true")
+sidebar.evaluateScript(chatInfoJS)
+checkSidebar("flush(); !expanded && hits === 3")
+checkSidebar("header.click(); saved === 'true' && expanded")
+sidebar.evaluateScript("expanded=false")
+sidebar.evaluateScript(chatInfoJS)
+checkSidebar("flush(); expanded && hits === 5")
+sidebar.evaluateScript("location.pathname = '/'")
+precondition(!sidebar.evaluateScript(toggleChatInfoJS).toBool())
+print("Passed chat sidebar persistence tests")
