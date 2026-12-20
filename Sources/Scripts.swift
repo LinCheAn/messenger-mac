@@ -35,7 +35,21 @@ let bridgeJS = """
     static get permission() { return 'granted'; }
     static requestPermission(cb) { if (typeof cb === 'function') cb('granted'); return Promise.resolve('granted'); }
   }
-  window.__nativeNotificationClicked = (id) => {
+  const conversationLinks = () => document.querySelectorAll('a[href*="/messages/t/"],a[href*="/messages/e2ee/t/"]');
+  const normalizePath = path => path.endsWith('/') ? path.slice(0, -1) : path;
+  window.__nativeNotificationClicked = (id, path) => {
+    // Swift supplies a validated conversation path. Let Facebook's router handle the click.
+    if (path) {
+      const target = normalizePath(path);
+      if (normalizePath(location.pathname) === target) return true;
+      for (const link of conversationLinks()) {
+        if (link.origin !== location.origin || normalizePath(link.pathname) !== target ||
+            (link.target && link.target !== '_self') || link.hasAttribute('download')) continue;
+        link.click();
+        return true;
+      }
+      return false;
+    }
     const n = live.get(id);
     if (!n) return false;
     const ev = new Event('click', { cancelable: true });
@@ -93,7 +107,7 @@ let bridgeJS = """
   const emojiLabel = /^(?=[\\p{Extended_Pictographic}\\p{Regional_Indicator}]|[#*0-9]\\uFE0F?\\u20E3)[\\p{Emoji}\\p{Emoji_Component}]+$/u;
   const scan = () => {
     timer = null;
-    const links = document.querySelectorAll('a[href*="/messages/t/"],a[href*="/messages/e2ee/t/"]');
+    const links = conversationLinks();
     if (!links.length) return;
     const initial = !readyAt;
     if (initial) readyAt = Date.now() + 2500;

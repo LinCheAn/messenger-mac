@@ -172,6 +172,8 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         let permRow = NSStackView(views: [permissionLabel, button("打開系統通知設定…", #selector(openSystemNotifications))])
         let empty = { NSGridCell.emptyContentView }
 
+        let updates = NSButton(checkboxWithTitle: "每天自動檢查更新", target: nil, action: nil)
+        updates.bind(.value, to: app.updates.updater, withKeyPath: "automaticallyChecksForUpdates", options: nil)
         let grid = NSGridView(views: [
             [label("外觀："), compactBox],
             [label("文字大小："), zoomRow],
@@ -182,6 +184,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
             [label("補發通知："), fallbackBox],
             [empty(), caption("Facebook 沒送出通知時，App 會依聊天列表與未讀數變化補發一則提醒。若常收到重複提醒可以關掉。")],
             [label("測試："), button("傳送測試通知", #selector(AppDelegate.testNotification), target: app)],
+            [label("軟體更新："), updates],
             [label("疑難排解："), button("打開診斷紀錄", #selector(AppDelegate.openLog), target: app)],
         ])
         grid.column(at: 0).xPlacement = .trailing

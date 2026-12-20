@@ -23,7 +23,8 @@ Built with Swift, AppKit, and WebKit. This project is not affiliated with Meta.
 
 - **多個 Facebook 帳號同時在線**：例如「工作」與「私人」，各自保存登入資料。
 - **標題列帳號切換器**：從視窗右上角的下拉選單直接切換帳號。
-- **原生 macOS 通知**：點一下通知就會切換到對應帳號，並打開那個聊天室。
+- **原生 macOS 通知**：點一下通知就會切換到對應帳號，並優先透過已載入的聊天列表開啟對話，減少整頁重載造成的跳轉延遲。已開啟的對話不重載，列表找不到時改用已驗證的聊天室網址。
+- **自動檢查更新**：每 24 小時檢查 GitHub 正式版。查看更新說明並確認安裝後，Messenger 會驗證簽章、安裝並重新啟動。
 - **通知內容可調整**：只顯示「收到新訊息」、顯示傳送者，或顯示傳送者與訊息內容。
 - **關掉視窗仍在背景收訊**：<kbd>⌘ W</kbd> 只隱藏視窗，<kbd>⌘ Q</kbd> 才會結束 App。
 - **Dock 未讀數**：加總所有帳號的未讀聊天數，並扣除一般 Facebook 通知。
@@ -35,7 +36,7 @@ Built with Swift, AppKit, and WebKit. This project is not affiliated with Meta.
 
 **[下載 Messenger-arm64.dmg](https://github.com/LinCheAn/messenger-mac/releases/latest/download/Messenger-arm64.dmg)** · [查看發布紀錄](https://github.com/LinCheAn/messenger-mac/releases)
 
-首次發布前，請依下方 [Development](#development) 自行建置。發布後，打開 DMG，將 Messenger 拖到 Applications，再從「應用程式」開啟。更新前請先按 <kbd>⌘ Q</kbd> 結束舊版。
+首次安裝或從 v1.6.1 或更早版本升級時，請先結束舊版，打開 DMG，將 Messenger 拖到「應用程式」。從 v1.7.0 起，可選「Messenger → 檢查更新…」，也可以在「設定 → 一般」關閉每日自動檢查。
 
 請查看發布紀錄中的公證狀態。未經 Apple 公證的版本可能被 macOS 阻擋。
 
@@ -124,7 +125,26 @@ open build
 
 如果已經下載專案，直接在專案目錄執行最後兩行即可。每次建置都會清空並重建 `build/`。
 
+### 檢查更新
+
+從 1.7.0 起，選「Messenger → 檢查更新…」查看最新正式版及發布說明。預設每 24 小時由 Sparkle 自動檢查，可在「設定 → 一般」關閉。確認安裝後由 Sparkle 替換程式並重新啟動。舊版需先手動安裝一次。首次建置會下載並校驗 Sparkle 2.11.0，快取在 `.sparkle/`。
+
 ### Packaging & Release
+
+發布前須先在 GitHub Actions 設定 repository secret `SPARKLE_PRIVATE_KEY`，對應 Info.plist 的 SUPublicEDKey。私鑰保存在本機登入鑰匙圈，帳號為 `local.linchean.messenger-mac`。在已登入並有管理權限的 GitHub CLI 環境，可用以下指令設定。請勿將私鑰貼到聊天、提交到版本庫或寫入日誌。
+
+```bash
+(
+  set -e
+  umask 077
+  tmp=$(mktemp -d)
+  trap 'rm -f "$tmp/key"; rmdir "$tmp"' EXIT
+  .sparkle/2.11.0/bin/generate_keys --account local.linchean.messenger-mac -x "$tmp/key"
+  gh secret set SPARKLE_PRIVATE_KEY --repo LinCheAn/messenger-mac < "$tmp/key"
+)
+```
+
+工作流程優先採用 releases/v版本號.md，未提供時由 GitHub 產生說明，驗證簽章後同時發布 DMG 和 appcast.xml。正式版依標籤換算 CFBundleVersion，次版本號和修訂號各限三位數。本機測試可執行 `./package.sh`，將說明存到 `build/notes.txt` 後執行 `bash appcast.sh`。第一次含 appcast.xml 的正式版上線前，檢查更新可能會回報找不到清單。
 
 執行 `./package.sh` 產生 `build/Messenger-arm64.dmg`。預設使用本機簽章。若已設定 Developer ID Application 憑證及 notarytool 鑰匙圈描述檔，請設定環境變數 `SIGN_IDENTITY` 和 `NOTARY_PROFILE` 再執行。
 

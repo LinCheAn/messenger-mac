@@ -64,6 +64,23 @@ var n = new Notification("Demo"); n.onclick = () => clicked = true;
 __nativeNotificationClicked(received.id) && clicked
 """).toBool())
 precondition(js.evaluateScript("n.close(); !__nativeNotificationClicked(received.id)").toBool())
+precondition(js.evaluateScript("""
+(() => {
+  location.origin = 'https://www.facebook.com';
+  location.pathname = '/messages/t/123/';
+  let clicks = 0;
+  const item = {origin: location.origin, pathname: '/messages/e2ee/t/456/',
+    hasAttribute: () => false, click: () => clicks++};
+  document.querySelectorAll = () => [{...item, origin:'https://example.org', click:()=>clicks+=10}, item];
+  const live = new Notification('Demo');
+  live.onclick = () => clicks += 100;
+  return __nativeNotificationClicked('', '/messages/t/123') && clicks === 0 &&
+    __nativeNotificationClicked(live._id, '/messages/e2ee/t/456') && clicks === 1 &&
+    __nativeNotificationClicked('', '/messages/e2ee/t/456/') && clicks === 2 &&
+    !__nativeNotificationClicked('', '/messages/t/456') &&
+    !__nativeNotificationClicked(live._id, '/messages/t/12') && clicks === 2;
+})()
+""").toBool())
 print("Passed policy, badge, notification and JavaScript bridge tests")
 precondition(js.evaluateScript("""
 var callbacks=[], hits=[], rowData={text:'Demo hello · 1m', unread:true};

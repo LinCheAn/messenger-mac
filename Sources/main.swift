@@ -4,6 +4,7 @@
 // downloads, file upload, camera/mic for calls, external links open in your browser.
 
 import Cocoa
+import Sparkle
 import WebKit
 import UserNotifications
 
@@ -75,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var activity: NSObjectProtocol?
     var titleTimer: Timer?
     var titlebar: TitlebarControls!
+    lazy var updates = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
     var settings: SettingsWindowController?
 
     let defaults = UserDefaults.standard
@@ -524,13 +526,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             guard let s = self.sessions[profileId], !s.signingOut else { return }
             self.switchTo(profileId)
             guard Policy.trustedPage(s.webView.url) else { return }
-            if jsId.isEmpty {
-                if let target { s.webView.load(URLRequest(url: target)) }
-                return
-            }
             let handled = try? await s.webView.callAsyncJavaScript(
-                "return window.__nativeNotificationClicked?.(id) === true",
-                arguments: ["id": jsId], in: nil, contentWorld: .page)
+                "return window.__nativeNotificationClicked?.(id, path) === true",
+                arguments: ["id": jsId, "path": target?.path ?? ""], in: nil, contentWorld: .page)
             guard handled as? Bool != true, self.current === s, !s.signingOut else { return }
             if let target { s.webView.load(URLRequest(url: target)) }
             else { dlog("notification target expired") }
@@ -798,6 +796,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let appItem = NSMenuItem(); main.addItem(appItem)
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "關於 Messenger", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "檢查更新…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
+                        keyEquivalent: "").target = updates
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "設定…", action: #selector(openSettings), keyEquivalent: ",").target = self
         appMenu.addItem(.separator())

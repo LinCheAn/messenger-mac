@@ -40,10 +40,26 @@ jobs:
           echo "SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
           echo "NOTARY_PROFILE=release" >> "$GITHUB_ENV"
       - run: ./package.sh
+      - name: Prepare release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -f "releases/$GITHUB_REF_NAME.md" ]]; then
+            cp "releases/$GITHUB_REF_NAME.md" build/notes.txt
+            exit 0
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f tag_name="$GITHUB_REF_NAME" --jq .body > build/notes.txt
+      - name: Sign Sparkle update
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: bash appcast.sh
       - name: Publish DMG
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           note="Apple Silicon · macOS 14+ · 本機簽章，未經 Apple 公證"
           if [[ -n "${SIGN_IDENTITY:-}" ]]; then note="Apple Silicon · macOS 14+ · 已經 Apple 公證"; fi
-          gh release create "$GITHUB_REF_NAME" build/Messenger-arm64.dmg --verify-tag --generate-notes --notes "$note"
+          printf '%s\n\n' "$note" > build/release.txt
+          cat build/notes.txt >> build/release.txt
+          gh release create "$GITHUB_REF_NAME" build/Messenger-arm64.dmg build/feed/appcast.xml --verify-tag --notes-file build/release.txt
