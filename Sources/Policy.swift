@@ -198,8 +198,10 @@ enum PreviewMode: Int, CaseIterable {
             (s ?? "").split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         }
         let name = self == .hidden ? "" : clean(sender)
+        // Messenger sometimes joins the conversation title directly to the unread label.
+        let titlePrefix = name.isEmpty ? "" : "(?:\(NSRegularExpression.escapedPattern(for: name))\\s*)?"
         var text = self == .message ? clean(message).replacingOccurrences(
-            of: #"^未讀訊息\s*[:：]\s*"#, with: "", options: .regularExpression
+            of: "^" + titlePrefix + #"未讀訊息\s*[:：]\s*"#, with: "", options: .regularExpression
         ) : ""
         // Keep the sender in group previews when the title is the group name.
         if !name.isEmpty, text.hasPrefix(name) {

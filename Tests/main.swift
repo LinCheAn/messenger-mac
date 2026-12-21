@@ -204,6 +204,9 @@ link.innerText='Demo 新訊息'; rowData.text='Demo 新訊息'; __messengerScan(
 hits.length===6 && hits[5].snippet==='新訊息'
 """).toBool())
 print("Passed badge-only policy, repeated scans and subsequent real message")
+precondition(PreviewMode.message.format("香蕉🍌大幫","香蕉🍌大幫未讀訊息：Kevin: 超好笑") == ("香蕉🍌大幫","Kevin: 超好笑"))
+precondition(PreviewMode.message.format("群組(1)","群組(1) 未讀訊息 : 小明：晚安").body == "小明：晚安")
+precondition(PreviewMode.message.format("群組","群組公告未讀訊息：你好").body == "群組公告未讀訊息：你好")
 precondition(PreviewMode.message.format("群組","未讀訊息: 小明：晚安") == ("群組","小明：晚安"))
 precondition(PreviewMode.message.format("小明","未讀訊息: 小明：晚安") == ("小明","晚安"))
 precondition(PreviewMode.message.format("小明","小明 : 你好") == ("小明","你好"))
