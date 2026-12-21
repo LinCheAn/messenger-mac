@@ -361,6 +361,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                                   iconURL: e.update ? nil : e.web?.icon, target: e.target, eventID: id, update: e.update)
         }
         if !e.update { send(); return }
+        if previewMode == .message, !suppressNotification(s, e.target),
+           bubbles.showPreview(s, target: e.target, text: previewMode.format(e.sender, e.snippet),
+                               id: id, update: true) { return }
         Task { @MainActor in
             let delivered = await UNUserNotificationCenter.current().deliveredNotifications()
             guard delivered.contains(where: { $0.request.identifier == s.id + "|" + id.uuidString }),
@@ -473,6 +476,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let content = UNMutableNotificationContent()
         let mode = previewMode
         let preview = mode.format(title, body)
+        if !update && bubbles.showPreview(s, target: target, text: preview, id: eventID, update: false) { return }
         content.title = preview.title
         if let label = Profile(id: s.id, name: s.name).notificationLabel(primary: primaryProfileId) { content.subtitle = label }
         content.body = preview.body
@@ -921,7 +925,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if !on { for s in sessions.values { s.fallback.cancel() } }
     }
 
-    func setPreviewMode(_ mode: PreviewMode) { previewMode = mode; bubbles.refresh() }
+    func setPreviewMode(_ mode: PreviewMode) { previewMode = mode; bubbles.dismissPreviews(); bubbles.refresh() }
 
     @objc func testNotification() {
         postNotification(session: current, id: UUID().uuidString, tag: "", title: "小明（測試）",

@@ -306,3 +306,10 @@ _ = muted.record(.row, at: now+1, target: a, suppress: true)
 precondition(muted.take(pendingChat, unread: 1) == nil)
 let mutedPreview = muted.preview(.web, at: now, target: b, suppress: true)!
 precondition(muted.take(mutedPreview, unread: 1) == nil)
+
+precondition(Policy.matchesCollapsedBubble(a, bubble: URL(string: page + "/messages/t/123")!, sameSession: true, expanded: false))
+precondition(!Policy.matchesCollapsedBubble(a, bubble: a, sameSession: false, expanded: false))
+precondition(!Policy.matchesCollapsedBubble(a, bubble: a, sameSession: true, expanded: true))
+precondition(!Policy.matchesCollapsedBubble(b, bubble: a, sameSession: true, expanded: false))
+precondition(!Policy.matchesCollapsedBubble(nil, bubble: a, sameSession: true, expanded: false))
+print("Passed collapsed bubble preview routing tests")

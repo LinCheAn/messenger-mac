@@ -21,6 +21,16 @@ private final class Head: NSView {
     var page: BubblePage?
     var pinned = false
     var unread = false
+    var preview: NSPanel?
+    var previewID: UUID?
+
+    func dismissPreview() {
+        preview?.orderOut(nil)
+        preview = nil
+        previewID = nil
+    }
+
+    @objc func openPreview() { owner.toggle(self) }
     var photos: [NSImage] = []
     var sources: [URL] = []
     private var start = NSPoint.zero
@@ -120,6 +130,88 @@ final class ChatBubbles: NSObject {
     private var active: Head?
     private let spares = SparePages()
     fileprivate var hidden: Bool { app.previewMode == .hidden }
+    var previewEnabled: Bool {
+        get { app.defaults.bool(forKey: "bubblePreview") }
+        set {
+            app.defaults.set(newValue, forKey: "bubblePreview")
+            if !newValue { dismissPreviews() }
+        }
+    }
+
+    func dismissPreviews() { heads.forEach { $0.dismissPreview() } }
+
+    func showPreview(_ session: Session, target: URL?, text: (title: String, body: String),
+                     id: UUID?, update: Bool) -> Bool {
+        guard previewEnabled, rail.isVisible, let frame = screen?.visibleFrame,
+              let h = heads.first(where: {
+                  Policy.matchesCollapsedBubble(target, bubble: $0.url,
+                                                sameSession: $0.session === session, expanded: $0 === active)
+              }) else { return false }
+        if update && (id == nil || h.previewID != id) { return false }
+        h.dismissPreview()
+        let size = NSSize(width: min(300, frame.width - 88), height: 56)
+        let panel = floatingPanel(size)
+        let bounds = NSRect(origin: .zero, size: size)
+        let card = NSView(frame: bounds)
+        card.autoresizingMask = [.width, .height]
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView(frame: bounds)
+            glass.style = .clear
+            glass.appearance = NSAppearance(named: .aqua)
+            // A light tint keeps dark text readable even over dark windows.
+            card.wantsLayer = true
+            card.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.46).cgColor
+            card.layer?.cornerRadius = 22
+            card.layer?.cornerCurve = .continuous
+            glass.cornerRadius = 22
+            #if compiler(>=6.4)
+            if #available(macOS 27.0, *) { glass.effectIsInteractive = true }
+            #endif
+            glass.contentView = card
+            panel.contentView = glass
+        } else {
+            let blur = NSVisualEffectView(frame: bounds)
+            blur.material = .popover
+            blur.state = .active
+            blur.blendingMode = .behindWindow
+            blur.wantsLayer = true
+            blur.layer?.cornerRadius = 22
+            blur.layer?.cornerCurve = .continuous
+            blur.layer?.masksToBounds = true
+            blur.addSubview(card)
+            panel.contentView = blur
+        }
+        panel.hasShadow = false
+        for (i, value) in [text.title, text.body].enumerated() {
+            let label = NSTextField(labelWithString: value)
+            label.font = i == 0 ? .boldSystemFont(ofSize: 13) : .systemFont(ofSize: 13)
+            if #available(macOS 26.0, *) { label.textColor = NSColor(white: 0.08, alpha: 1) }
+            label.lineBreakMode = .byTruncatingTail
+            label.frame = NSMakeRect(18, i == 0 ? 29 : 9, size.width - 36, 18)
+            card.addSubview(label)
+        }
+        let button = NSButton(title: "", target: h, action: #selector(Head.openPreview))
+        button.frame = card.bounds
+        button.isBordered = false
+        button.setAccessibilityLabel(text.title + " " + text.body)
+        card.addSubview(button)
+        h.preview = panel
+        h.previewID = id
+        positionPreview(h)
+        panel.orderFrontRegardless()
+        Task { @MainActor [weak h, weak panel] in
+            try? await Task.sleep(for: .seconds(5))
+            if let panel, h?.preview === panel { h?.dismissPreview() }
+        }
+        return true
+    }
+
+    private func positionPreview(_ head: Head) {
+        guard let panel = head.preview else { return }
+        let x = left ? rail.frame.maxX + 8 : rail.frame.minX - panel.frame.width - 8
+        panel.setFrameOrigin(NSPoint(x: x, y: rail.frame.minY + head.frame.minY))
+    }
+
     var mode: BubbleMode {
         didSet {
             app.defaults.set(mode.rawValue, forKey: "bubbleMode")
@@ -173,6 +265,7 @@ final class ChatBubbles: NSObject {
 
     func markRead(_ session: Session, _ url: URL) {
         for h in heads where h.session === session && h.url.lastPathComponent == url.lastPathComponent {
+            h.dismissPreview()
             h.unread = false
             h.needsDisplay = true
         }
@@ -183,7 +276,7 @@ final class ChatBubbles: NSObject {
         let existing = heads.first { $0.session === s && $0.url.lastPathComponent == url.lastPathComponent }
         guard mode.accepts(pin: pin, alreadyPinned: existing?.pinned == true) else { return }
         let reading = Policy.reading(url, page: s.webView.url, focused: app.isUserLooking(at: s))
-        if !pin && reading { existing?.unread = false; refresh(); return }
+        if !pin && reading { markRead(s, url); refresh(); return }
         let h = existing ?? Head(self, s, url)
         if existing == nil {
             if heads.count >= 5 {
@@ -236,6 +329,7 @@ final class ChatBubbles: NSObject {
 
     fileprivate func remove(_ h: Head) {
         if active === h { collapse() }
+        h.dismissPreview()
         heads.removeAll { $0 === h }
         h.removeFromSuperview()
         if !heads.contains(where: { $0.session === h.session }) { spares.discard(h.session) }
@@ -265,6 +359,7 @@ final class ChatBubbles: NSObject {
         rail.setFrame(NSMakeRect(left ? f.minX + 8 : f.maxX - 64, y, 56, height), display: true)
         for (i,h) in heads.enumerated() {
             h.setFrameOrigin(NSPoint(x: 0, y: height - CGFloat(i+1)*60 + 2))
+            positionPreview(h)
         }
         rail.orderFrontRegardless()
         if let chat {
@@ -278,6 +373,7 @@ final class ChatBubbles: NSObject {
     fileprivate func drag(_ h: Head, _ p: NSPoint) {
         screen = NSScreen.screens.first { $0.frame.contains(p) } ?? screen
         guard let f = screen?.visibleFrame else { return }
+        dismissPreviews()
         rail.setFrameOrigin(NSPoint(x: p.x-28, y: p.y-h.frame.midY))
         trash.setFrameOrigin(NSPoint(x: f.midX-32, y: f.minY+18))
         trash.orderFrontRegardless()
@@ -318,6 +414,7 @@ final class ChatBubbles: NSObject {
     }
 
     fileprivate func toggle(_ h: Head) {
+        h.dismissPreview()
         let same = active === h
         collapse()
         if same { return }

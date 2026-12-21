@@ -42,6 +42,11 @@ enum Policy {
 }
 
 extension Policy {
+    static func matchesCollapsedBubble(_ target: URL?, bubble: URL, sameSession: Bool, expanded: Bool) -> Bool {
+        guard sameSession, !expanded, let target else { return false }
+        return target.lastPathComponent == bubble.lastPathComponent
+    }
+
     static func suppressNotification(_ target: URL?, main: URL?, bubble: URL?) -> Bool {
         reading(target, page: main, focused: true) || reading(target, page: bubble, focused: true)
     }

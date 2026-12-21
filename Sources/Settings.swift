@@ -109,6 +109,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
     let zoomSlider = NSSlider(value: 1, minValue: 0.6, maxValue: 2.0, target: nil, action: nil)
     let zoomLabel = NSTextField(labelWithString: "100%")
     let fallbackBox = NSButton(checkboxWithTitle: "依聊天列表與未讀數補發通知", target: nil, action: nil)
+    let bubblePreviewBox = NSButton(checkboxWithTitle: "收合時在泡泡旁預覽新訊息，取代系統通知", target: nil, action: nil)
     let bubblePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let previewPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let permissionLabel = NSTextField(labelWithString: "檢查中…")
@@ -174,6 +175,8 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         compactBox.target = self; compactBox.action = #selector(compactChanged)
         fallbackBox.target = self; fallbackBox.action = #selector(fallbackChanged)
         zoomSlider.target = self; zoomSlider.action = #selector(zoomChanged)
+        bubblePreviewBox.target = self
+        bubblePreviewBox.action = #selector(bubblePreviewChanged)
         bubblePopup.addItems(withTitles: ["關閉", "收到新訊息時自動出現", "僅顯示手動釘選的聊天室"])
         bubblePopup.target = self
         bubblePopup.action = #selector(bubbleChanged)
@@ -202,7 +205,8 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
             [label("測試："), button("傳送測試通知", #selector(AppDelegate.testNotification), target: app)],
             [label("軟體更新："), updates],
             [label("懸浮泡泡（Beta）："), bubblePopup],
-            [empty(), caption("按主視窗的圖釘加入聊天室，最多 5 個。點泡泡展開或收合，拖到下方 × 移除。結束 App 後清空。")],
+            [empty(), bubblePreviewBox],
+            [empty(), caption("預覽依照「通知內容」顯示。按主視窗的圖釘加入聊天室，最多 5 個。點泡泡展開或收合，拖到下方 × 移除。結束 App 後清空。")],
             [label("疑難排解："), button("打開診斷紀錄", #selector(AppDelegate.openLog), target: app)],
         ])
         grid.column(at: 0).xPlacement = .trailing
@@ -231,8 +235,12 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         return v
     }
 
+    @objc func bubblePreviewChanged() {
+        app.bubbles.previewEnabled = bubblePreviewBox.state == .on
+    }
     @objc func bubbleChanged() {
         app.bubbles.mode = BubbleMode(rawValue: bubblePopup.indexOfSelectedItem) ?? .off
+        bubblePreviewBox.isEnabled = app.bubbles.mode != .off
         app.titlebar.refresh()
     }
     @objc func compactChanged() { app.setCompact(compactBox.state == .on) }
@@ -352,6 +360,8 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
     func refresh() {
         compactBox.state = app.compact ? .on : .off
         fallbackBox.state = app.fallbackNotify ? .on : .off
+        bubblePreviewBox.state = app.bubbles.previewEnabled ? .on : .off
+        bubblePreviewBox.isEnabled = app.bubbles.mode != .off
         bubblePopup.selectItem(at: app.bubbles.mode.rawValue)
         previewPopup.selectItem(at: app.previewMode.rawValue)
         zoomSlider.doubleValue = app.zoom
