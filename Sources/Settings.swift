@@ -9,6 +9,8 @@ import UserNotifications
 @MainActor
 final class TitlebarControls: NSTitlebarAccessoryViewController {
     unowned let app: AppDelegate
+    let pin = NSButton(image: NSImage(systemSymbolName: "pin", accessibilityDescription: "釘選聊天室泡泡")!,
+                       target: nil, action: nil)
     let accountPopup = NSPopUpButton(frame: .zero, pullsDown: false)
 
     init(app: AppDelegate) {
@@ -36,7 +38,11 @@ final class TitlebarControls: NSTitlebarAccessoryViewController {
         sidebar.isBordered = false
         sidebar.toolTip = "顯示或隱藏聊天室資訊欄"
 
-        let stack = NSStackView(views: [accountPopup, sidebar, gear])
+        pin.target = app
+        pin.action = #selector(AppDelegate.pinChat)
+        pin.isBordered = false
+        pin.toolTip = "釘選目前聊天室為懸浮泡泡"
+        let stack = NSStackView(views: [accountPopup, pin, sidebar, gear])
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
 
@@ -53,6 +59,7 @@ final class TitlebarControls: NSTitlebarAccessoryViewController {
 
     func refresh() {
         guard isViewLoaded else { return }
+        pin.isHidden = app.bubbles.mode == .off
         accountPopup.removeAllItems()
         let menu = accountPopup.menu!
         for p in app.profiles {
@@ -102,6 +109,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
     let zoomSlider = NSSlider(value: 1, minValue: 0.6, maxValue: 2.0, target: nil, action: nil)
     let zoomLabel = NSTextField(labelWithString: "100%")
     let fallbackBox = NSButton(checkboxWithTitle: "依聊天列表與未讀數補發通知", target: nil, action: nil)
+    let bubblePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let previewPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let permissionLabel = NSTextField(labelWithString: "檢查中…")
 
@@ -166,6 +174,9 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         compactBox.target = self; compactBox.action = #selector(compactChanged)
         fallbackBox.target = self; fallbackBox.action = #selector(fallbackChanged)
         zoomSlider.target = self; zoomSlider.action = #selector(zoomChanged)
+        bubblePopup.addItems(withTitles: ["關閉", "收到新訊息時自動出現", "僅顯示手動釘選的聊天室"])
+        bubblePopup.target = self
+        bubblePopup.action = #selector(bubbleChanged)
         previewPopup.addItems(withTitles: PreviewMode.allCases.map(\.label))
         previewPopup.target = self; previewPopup.action = #selector(previewChanged)
         zoomSlider.isContinuous = true
@@ -190,6 +201,8 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
             [empty(), caption("Facebook 沒送出通知時，App 會依聊天列表與未讀數變化補發一則提醒。若常收到重複提醒可以關掉。")],
             [label("測試："), button("傳送測試通知", #selector(AppDelegate.testNotification), target: app)],
             [label("軟體更新："), updates],
+            [label("懸浮泡泡（Beta）："), bubblePopup],
+            [empty(), caption("按主視窗的圖釘加入聊天室，最多 5 個。點泡泡展開或收合，拖到下方 × 移除。結束 App 後清空。")],
             [label("疑難排解："), button("打開診斷紀錄", #selector(AppDelegate.openLog), target: app)],
         ])
         grid.column(at: 0).xPlacement = .trailing
@@ -218,6 +231,10 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         return v
     }
 
+    @objc func bubbleChanged() {
+        app.bubbles.mode = BubbleMode(rawValue: bubblePopup.indexOfSelectedItem) ?? .off
+        app.titlebar.refresh()
+    }
     @objc func compactChanged() { app.setCompact(compactBox.state == .on) }
     @objc func fallbackChanged() { app.setFallback(fallbackBox.state == .on) }
     @objc func previewChanged() {
@@ -335,6 +352,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
     func refresh() {
         compactBox.state = app.compact ? .on : .off
         fallbackBox.state = app.fallbackNotify ? .on : .off
+        bubblePopup.selectItem(at: app.bubbles.mode.rawValue)
         previewPopup.selectItem(at: app.previewMode.rawValue)
         zoomSlider.doubleValue = app.zoom
         zoomLabel.stringValue = "\(Int((app.zoom * 100).rounded()))%"

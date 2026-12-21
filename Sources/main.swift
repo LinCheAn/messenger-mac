@@ -77,6 +77,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     var titleTimer: Timer?
     var titlebar: TitlebarControls!
     lazy var updates = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+    lazy var bubbles = ChatBubbles(self)
+    @objc func pinChat() { bubbles.pin(current) }
     var settings: SettingsWindowController?
 
     let defaults = UserDefaults.standard
@@ -201,6 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 dlog("WebKit preference not available: \(key)")
             }
         }
+        config.userContentController.add(self, name: "bubbleRead")
         config.userContentController.add(self, name: "row")
         config.userContentController.add(self, name: "notify")
         config.userContentController.add(self, name: "title")
@@ -398,6 +401,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             s.bellCount = n
             updateCount(s, title: s.webView.title ?? s.lastTitle)
             return
+        case "bubbleRead":
+            if let url = Policy.conversation(message.body as? String) { bubbles.markRead(s, url) }
+            return
         case "row":
             if let stats = message.body as? [String:String], let n = Int(stats["sample"] ?? ""),
                let b = Int(stats["bodies"] ?? ""), let f = Int(stats["prefix"] ?? "") {
@@ -406,6 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             }
             guard let row = message.body as? [String:String],
                   let target = Policy.conversation(row["url"]) else { return }
+            bubbles.receive(s, target, row)
             enqueue(s, .row, target: target, title: row["name"].flatMap { $0.isEmpty ? nil : $0 },
                     snippet: previewMode == .message ? row["snippet"] : nil)
             return
@@ -720,6 +727,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func retire(_ s: Session) {
+        bubbles.removeAccount(s.id)
         s.signingOut = true
         s.unread = 0
         s.fallback = Fallback()
@@ -904,7 +912,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if !on { for s in sessions.values { s.fallback.cancel() } }
     }
 
-    func setPreviewMode(_ mode: PreviewMode) { previewMode = mode }
+    func setPreviewMode(_ mode: PreviewMode) { previewMode = mode; bubbles.refresh() }
 
     @objc func testNotification() {
         postNotification(session: current, id: UUID().uuidString, tag: "", title: "小明（測試）",
@@ -920,9 +928,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func goHome() { current.webView.load(URLRequest(url: messagesURL)); showMain() }
     @objc func showMainAction() { showMain() }
 
-    @objc func zoomIn() { setZoom(min(zoom + 0.1, 2.0)) }
-    @objc func zoomOut() { setZoom(max(zoom - 0.1, 0.6)) }
-    @objc func zoomReset() { setZoom(1.0) }
+    @objc func zoomIn() { guard !bubbles.adjustZoom(0.1) else { return }; setZoom(min(zoom + 0.1, 2.0)) }
+    @objc func zoomOut() { guard !bubbles.adjustZoom(-0.1) else { return }; setZoom(max(zoom - 0.1, 0.6)) }
+    @objc func zoomReset() { guard !bubbles.adjustZoom(0) else { return }; setZoom(1.0) }
     func setZoom(_ z: Double) {
         let z = (min(max(z, 0.6), 2.0) * 10).rounded() / 10
         zoom = z

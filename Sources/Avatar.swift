@@ -16,6 +16,17 @@ final class Avatar: NSObject, URLSessionTaskDelegate {
         completionHandler(nil)
     }
 
+    static func imageData(_ url: URL) async -> Data? {
+        guard Policy.avatar(url),
+              let (tmp, response) = try? await session.download(from: url) else { return nil }
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              ["image/png", "image/jpeg", "image/webp", "image/avif"].contains(response.mimeType ?? ""),
+              let size = try? tmp.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 2_000_000
+        else { return nil }
+        return try? Data(contentsOf: tmp)
+    }
+
     static func fetch(_ url: URL) async -> UNNotificationAttachment? {
         guard Policy.avatar(url),
               let (tmp, response) = try? await session.download(from: url) else { return nil }

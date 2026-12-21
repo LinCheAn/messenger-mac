@@ -111,6 +111,13 @@ App 從網頁標題讀取數字，再扣除能辨識的一般 Facebook 通知。
 ## Changelog
 
 <details>
+<summary><strong>v1.8.0</strong> · 懸浮泡泡（Beta）與聊天室側欄設定</summary>
+
+在設定中啟用懸浮泡泡，用主視窗的圖釘加入最多 5 個聊天室。首次開啟時會等對話就緒再顯示，收合後保留草稿。聊天室側欄也會記住上次的顯示設定。
+
+</details>
+
+<details>
 <summary><strong>v1.7.0</strong> · 自動檢查更新、加快通知跳轉</summary>
 
 每天自動檢查新版，也可以從「Messenger」選單手動檢查。點通知時會優先從已載入的聊天列表開啟對話，若已在該聊天室，畫面會保持不變。

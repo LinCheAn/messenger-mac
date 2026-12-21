@@ -228,3 +228,10 @@ extension Profile {
         id == primary ? nil : name
     }
 }
+
+enum BubbleMode: Int {
+    case off, automatic, pinned
+    func accepts(pin: Bool, alreadyPinned: Bool) -> Bool {
+        self != .off && (self == .automatic || pin || alreadyPinned)
+    }
+}

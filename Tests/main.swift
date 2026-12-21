@@ -94,6 +94,8 @@ var link={href:location.origin+'/messages/t/456',closest(){return this},
  querySelectorAll(){return []}, querySelector(){return null},
  cloneNode(){return {textContent:rowData.text,querySelector:link.querySelector,querySelectorAll(){return []}}}};
 document={title:'Facebook',readyState:'complete',querySelectorAll:q=>q.startsWith('a[')?[link]:[]};
+var reads=[];
+webkit.messageHandlers.bubbleRead={postMessage:x=>reads.push(x)};
 webkit.messageHandlers.row={postMessage:x=>hits.push(x)};
 webkit.messageHandlers.title=webkit.messageHandlers.bell={postMessage(){}};
 true
@@ -108,7 +110,7 @@ precondition(js.evaluateScript("""
 rowData.text='Demo new';callbacks[0]();callbacks[0]();
 rowData.text='Demo again';callbacks[0]();
 rowData.unread=false;rowData.text='Demo read';callbacks[0]();
-hits.length===2 && hits.every(x=>x.url===link.href && !('text' in x))
+reads.length===1 && reads[0]===link.href && hits.length===2 && hits.every(x=>x.url===link.href && !('text' in x))
 """).toBool())
 print("Passed unread row, repeated preview, timestamp and read-state tests")
 precondition(PreviewMode.hidden.format("小明","你好") == ("Messenger","收到新訊息"))
@@ -257,6 +259,8 @@ const control = (label, visible) => ({
 });
 const header = control('對話資料', true);
 var document = {
+  documentElement: {toggleAttribute(){}, appendChild(){}},
+  createElement: () => ({}), querySelector: () => null,
   addEventListener: (_, fn) => capture = fn,
   querySelectorAll: () => [control('聊天室資訊', true), control('對話資料', false), header]
 };
@@ -280,3 +284,10 @@ checkSidebar("flush(); expanded && hits === 5")
 sidebar.evaluateScript("location.pathname = '/'")
 precondition(!sidebar.evaluateScript(toggleChatInfoJS).toBool())
 print("Passed chat sidebar persistence tests")
+
+for mode in [BubbleMode.off, .automatic, .pinned] {
+    precondition(mode.accepts(pin: true, alreadyPinned: false) == (mode != .off))
+    precondition(mode.accepts(pin: false, alreadyPinned: true) == (mode != .off))
+    precondition(mode.accepts(pin: false, alreadyPinned: false) == (mode == .automatic))
+}
+print("Passed bubble mode tests")

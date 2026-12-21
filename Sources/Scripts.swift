@@ -1,6 +1,135 @@
 import Foundation
 
-// MARK: - Injected scripts
+// Shared by manual pins and automatic row notifications.
+let bubblePortraitJS = """
+(row => {
+  const urls = [];
+  const box = row?.getBoundingClientRect?.();
+  if (box) for (const image of row.querySelectorAll('image,img')) {
+    const r = image.getBoundingClientRect();
+    if (r.width < 20 || r.width > 80 || Math.abs(r.height-r.width) > 4 ||
+        r.left < box.left-2 || r.left-box.left > 76) continue;
+    const url = image.href?.baseVal || image.currentSrc || image.src ||
+                image.getAttribute('xlink:href') || image.getAttribute('href');
+    if (!url?.startsWith('https://') || urls.includes(url)) continue;
+    urls.push(url);
+    if (urls.length === 2) break;
+  }
+  return {avatar:urls[0] || '', secondAvatar:urls[1] || ''};
+})
+"""
+
+// Only collapse a separate thread list after the conversation has rendered.
+let bubbleLayoutJS = """
+(() => {
+  if (location.protocol !== 'https:' || !\(Policy.hosts).includes(location.hostname)) return;
+  // Keep overflow behavior intact, including momentum scrolling in nested lists.
+  const style = document.createElement('style');
+  style.textContent = `
+    html, body, [data-mm-surface] { scrollbar-width: none !important; scrollbar-gutter: auto !important; }
+    html[data-mm-chat], html[data-mm-chat] body {
+      overflow: hidden !important; overscroll-behavior: none !important;
+      margin: 0 !important; padding: 0 !important;
+    }
+    html::-webkit-scrollbar, body::-webkit-scrollbar,
+    [data-mm-surface]::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
+    [data-mm-surface] {
+      box-sizing: border-box !important;
+      margin: 0 !important; padding: 0 !important;
+      border-radius: 0 !important; border-width: 0 !important; box-shadow: none !important;
+    }
+    /* Stretch the chat card, not the message history or the composer. */
+    [data-mm-card] {
+      position: fixed !important; inset: 0 !important;
+      width: auto !important; height: auto !important;
+      max-width: none !important; max-height: none !important;
+      min-width: 0 !important; min-height: 0 !important;
+    }
+  `;
+  (document.head || document.documentElement).appendChild(style);
+  const surfaces = new Set();
+  let card = null;
+  function fillEdges(chat) {
+    const next = new Set();
+    const input = chat?.querySelector('[contenteditable=true],[role=textbox]');
+    // Only flatten wrappers reaching all four edges. Leave the header, composer,
+    // message scroller and the actual theme background alone.
+    for (let el = input?.parentElement || chat; el && el !== document.documentElement; el = el.parentElement) {
+      const r = el.getBoundingClientRect();
+      if (el === document.body || el.matches('[role=log],[role=grid],[role=dialog],[contenteditable=true]')) continue;
+      if (Math.abs(r.left) <= 64 && Math.abs(r.top) <= 32 &&
+          Math.abs(innerWidth-r.right) <= 40 && Math.abs(innerHeight-r.bottom) <= 64) next.add(el);
+    }
+    // The innermost viewport-sized wrapper on the composer path includes both
+    // header and history. Its siblings may still reserve a gutter in a flex row.
+    const candidate = input && !input.closest('[role=dialog]') ? next.values().next().value || null : null;
+    if (card !== candidate) {
+      card?.removeAttribute('data-mm-card');
+      card = candidate;
+      card?.setAttribute('data-mm-card','');
+      document.documentElement.toggleAttribute('data-mm-chat', !!card);
+    }
+    for (const el of surfaces) if (!next.has(el)) {
+      el.removeAttribute('data-mm-surface');
+      surfaces.delete(el);
+    }
+    for (const el of next) if (!surfaces.has(el)) {
+      el.setAttribute('data-mm-surface','');
+      surfaces.add(el);
+    }
+  }
+  const visible = el => el && el.getBoundingClientRect().height > 80 && el.getBoundingClientRect().width > 100;
+  const findChat = () => [...document.querySelectorAll('main,[role=main]')].find(el =>
+    visible(el) && el.querySelector('[contenteditable=true],[role=log],[role=grid]'));
+  let pending = false, restored = false, stableChat = null;
+  // Both the layout observer and the native readiness probe use this one owner
+  // for list visibility. Some responsive layouts require the list to stay mounted.
+  function layoutChat(chat) {
+    fillEdges(chat);
+    if (restored) {
+      const stable = stableChat === chat;
+      stableChat = chat;
+      return stable;
+    }
+    for (const nav of document.querySelectorAll('[role=navigation]')) {
+      if (!visible(nav) || nav.contains(chat) || chat.contains(nav) ||
+          !nav.querySelector('a[href*="/messages/t/"],a[href*="/messages/e2ee/t/"]')) continue;
+      const old = nav.style.getPropertyValue('display');
+      const priority = nav.style.getPropertyPriority('display');
+      nav.style.setProperty('display','none','important');
+      schedule();
+      setTimeout(() => {
+        if (!findChat()) {
+          restored = true;
+          nav.style.setProperty('display', old, priority);
+        }
+      }, 350);
+      return false;
+    }
+    return true;
+  }
+  window.__mmBubbleReady = chat => {
+    if (!chat) { stableChat = null; return false; }
+    return layoutChat(chat);
+  };
+  function update() {
+    pending = false;
+    const chat = findChat();
+    const composer = document.querySelector('[contenteditable=true][role=textbox]');
+    if (chat && !restored) layoutChat(chat);
+    else if (chat || composer) fillEdges(chat || composer.parentElement);
+    else if (surfaces.size || card) fillEdges(null);
+  }
+  function schedule() {
+    if (!pending) { pending = true; setTimeout(update,180); }
+  }
+  window.addEventListener('resize', schedule);
+  new MutationObserver(schedule).observe(document.documentElement,{childList:true,subtree:true});
+  update();
+})();
+"""
+
+
 
 /// Replaces window.Notification so Facebook's web notifications are forwarded
 /// to the native app (WKWebView has no working Notification API of its own).
@@ -140,8 +269,10 @@ let bridgeJS = """
       const changed = prev ? (!prev.unread || prev.preview !== signature) : (position === 0 && Date.now() >= readyAt);
       if (!initial && unread && changed && preview && !/^(?:你|You)[:：]/i.test(snippet)) {
         window.webkit.messageHandlers.row.postMessage({url:url.origin + url.pathname,
+          ...\(bubblePortraitJS)(row),
           name:name.slice(0,100), snippet:snippet.slice(0,500)});
       }
+      if (prev?.unread && !unread) window.webkit.messageHandlers.bubbleRead?.postMessage(url.origin + url.pathname);
       rows.set(key,{unread,preview:signature});
       position++;
     }
@@ -202,6 +333,66 @@ let toggleChatInfoJS = "window.__messengerToggleChatInfo?.() === true"
 let chatInfoJS = """
 (() => {
   if (location.protocol !== 'https:' || location.port || !\(Policy.hosts).includes(location.hostname)) return;
+  // Facebook forces a viewport scrollbar even for fractional zoom rounding.
+  // Only suppress that track when the document has no meaningful vertical travel.
+  const root = document.documentElement;
+  const style = document.createElement('style');
+  style.textContent = 'html[data-mm-fit] { overflow-y: hidden !important; scrollbar-gutter: auto !important; }';
+  style.textContent += `
+    [data-mm-wide] { min-width: var(--mm-width) !important; }
+    [data-mm-tall] { min-height: var(--mm-height) !important; }
+    [data-mm-thread] {
+      margin: 0 !important; padding: 0 !important;
+      border-radius: 0 !important; box-shadow: none !important;
+    }
+  `;
+  (document.head || root).appendChild(style);
+  let wrappers = new Set();
+  function fitThread(messages) {
+    for (const el of wrappers) {
+      for (const [attr, prop] of [['data-mm-wide','--mm-width'],['data-mm-tall','--mm-height']]) {
+        if (el.hasAttribute(attr)) {
+          el.removeAttribute(attr);
+          el.style.removeProperty(prop);
+        }
+      }
+    }
+    const next = new Set();
+    const input = messages && document.querySelector('[contenteditable=true][role=textbox]:not([role=dialog] *)');
+    // Follow only the full-height conversation column. Stop at the split
+    // containing the thread list so its spacing and width stay independent.
+    let width = 0;
+    for (let el = input?.parentElement; el && el !== document.body; el = el.parentElement) {
+      const r = el.getBoundingClientRect();
+      if (r.width < 200 || Math.abs(r.top) > 32 || Math.abs(innerHeight-r.bottom) > 64) continue;
+      if (width && r.width > width + 64) break;
+      width = r.width;
+      next.add(el);
+    }
+    for (const el of wrappers) if (!next.has(el)) el.removeAttribute('data-mm-thread');
+    for (const el of next) if (!wrappers.has(el)) el.setAttribute('data-mm-thread','');
+    wrappers = next;
+    // Work from the split inward so children can stretch naturally first.
+    // A fixed size or padding on the split can still leave a short column.
+    for (const el of [...next].reverse()) {
+      const r = el.getBoundingClientRect();
+      const right = root.clientWidth - r.right, bottom = innerHeight - r.bottom;
+      if (right > 1 && right <= 64) {
+        el.style.setProperty('--mm-width', (root.clientWidth - r.left) + 'px');
+        el.setAttribute('data-mm-wide', '');
+      }
+      if (bottom > 1 && bottom <= 64) {
+        el.style.setProperty('--mm-height', (innerHeight - r.top) + 'px');
+        el.setAttribute('data-mm-tall', '');
+      }
+    }
+  }
+  function updateOuterScrollbars() {
+    const messages = location.pathname === '/messages' || location.pathname.startsWith('/messages/');
+    root.toggleAttribute('data-mm-fit', messages && root.scrollHeight <= root.clientHeight + 3);
+    fitThread(messages);
+  }
+  updateOuterScrollbars();
   const key = 'local.linchean.messenger-mac.chatInfoExpanded';
   const selector = '[aria-expanded][role="button"],button[aria-expanded]';
   const labels = /^(對話資料|对话资料|对话详情|Conversation information|Conversation info|Conversation details|Chat details)$/i;
@@ -238,6 +429,7 @@ let chatInfoJS = """
 
   function restore() {
     pending = false;
+    updateOuterScrollbars();
     const button = findButton();
     if (!button) return;
     const actual = button.getAttribute('aria-expanded');
@@ -261,6 +453,8 @@ let chatInfoJS = """
     childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded']
   });
   window.addEventListener('pageshow', schedule);
+  window.addEventListener('popstate', schedule);
+  window.addEventListener('resize', schedule);
   schedule();
 })();
 """
