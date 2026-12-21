@@ -313,3 +313,14 @@ precondition(!Policy.matchesCollapsedBubble(a, bubble: a, sameSession: true, exp
 precondition(!Policy.matchesCollapsedBubble(b, bubble: a, sameSession: true, expanded: false))
 precondition(!Policy.matchesCollapsedBubble(nil, bubble: a, sameSession: true, expanded: false))
 print("Passed collapsed bubble preview routing tests")
+
+do {
+    let mode = PreviewMode.message
+    let direct = mode.format("小林", "小林：明天 10:30 見")
+    precondition(mode.bubbleLines(direct, name: "小林", multipleAvatars: false) == ["明天 10:30 見"])
+    precondition(mode.bubbleLines(direct, name: "朋友", multipleAvatars: false).count == 2)
+    precondition(mode.bubbleLines(direct, name: "小林", multipleAvatars: true).count == 2)
+    precondition(mode.bubbleLines(mode.format("朋友", "小林：早安"), name: "朋友", multipleAvatars: false) == ["朋友", "小林：早安"])
+    precondition(PreviewMode.sender.bubbleLines(PreviewMode.sender.format("小林", "早安"), name: "小林", multipleAvatars: false).first == "小林")
+    print("Passed bubble preview layout tests")
+}

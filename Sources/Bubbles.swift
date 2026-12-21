@@ -18,6 +18,7 @@ private final class Head: NSView {
     let session: Session
     let url: URL
     var name = ""
+    var multipleAvatars = false
     var page: BubblePage?
     var pinned = false
     var unread = false
@@ -149,7 +150,9 @@ final class ChatBubbles: NSObject {
               }) else { return false }
         if update && (id == nil || h.previewID != id) { return false }
         h.dismissPreview()
-        let size = NSSize(width: min(300, frame.width - 88), height: 56)
+        let lines = app.previewMode.bubbleLines(text, name: h.name, multipleAvatars: h.multipleAvatars)
+        let compact = lines.count == 1
+        let size = NSSize(width: min(300, frame.width - 88), height: compact ? 40 : 56)
         let panel = floatingPanel(size)
         let bounds = NSRect(origin: .zero, size: size)
         let card = NSView(frame: bounds)
@@ -182,18 +185,18 @@ final class ChatBubbles: NSObject {
             panel.contentView = blur
         }
         panel.hasShadow = false
-        for (i, value) in [text.title, text.body].enumerated() {
+        for (i, value) in lines.enumerated() {
             let label = NSTextField(labelWithString: value)
-            label.font = i == 0 ? .boldSystemFont(ofSize: 13) : .systemFont(ofSize: 13)
+            label.font = !compact && i == 0 ? .boldSystemFont(ofSize: 13) : .systemFont(ofSize: 13)
             if #available(macOS 26.0, *) { label.textColor = NSColor(white: 0.08, alpha: 1) }
             label.lineBreakMode = .byTruncatingTail
-            label.frame = NSMakeRect(18, i == 0 ? 29 : 9, size.width - 36, 18)
+            label.frame = NSMakeRect(18, compact ? 11 : (i == 0 ? 29 : 9), size.width - 36, 18)
             card.addSubview(label)
         }
         let button = NSButton(title: "", target: h, action: #selector(Head.openPreview))
         button.frame = card.bounds
         button.isBordered = false
-        button.setAccessibilityLabel(text.title + " " + text.body)
+        button.setAccessibilityLabel(lines.joined(separator: " "))
         card.addSubview(button)
         h.preview = panel
         h.previewID = id
@@ -209,7 +212,7 @@ final class ChatBubbles: NSObject {
     private func positionPreview(_ head: Head) {
         guard let panel = head.preview else { return }
         let x = left ? rail.frame.maxX + 8 : rail.frame.minX - panel.frame.width - 8
-        panel.setFrameOrigin(NSPoint(x: x, y: rail.frame.minY + head.frame.minY))
+        panel.setFrameOrigin(NSPoint(x: x, y: rail.frame.minY + head.frame.midY - panel.frame.height / 2))
     }
 
     var mode: BubbleMode {
@@ -265,7 +268,10 @@ final class ChatBubbles: NSObject {
 
     func markRead(_ session: Session, _ url: URL) {
         for h in heads where h.session === session && h.url.lastPathComponent == url.lastPathComponent {
-            h.dismissPreview()
+            // A background sidebar refresh can clear unread before the preview expires.
+            if Policy.reading(url, page: session.webView.url, focused: app.isUserLooking(at: session)) {
+                h.dismissPreview()
+            }
             h.unread = false
             h.needsDisplay = true
         }
@@ -294,6 +300,7 @@ final class ChatBubbles: NSObject {
             rail.contentView?.addSubview(h)
             prepareSpare(s)
         }
+        if row["secondAvatar"]?.isEmpty == false { h.multipleAvatars = true }
         h.pinned = h.pinned || pin
         h.unread = !pin && !(active === h && chat?.isKeyWindow == true)
         if let name = row["name"], !name.isEmpty { h.name = name }

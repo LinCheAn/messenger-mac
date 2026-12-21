@@ -206,6 +206,17 @@ enum PreviewMode: Int, CaseIterable {
         return String(text[..<r.lowerBound])
     }
 
+    func bubbleLines(_ text: (title: String, body: String), name: String, multipleAvatars: Bool) -> [String] {
+        // A group with a custom portrait may still have a member prefix in the snippet.
+        let memberPrefix = text.body.range(of: #"^[^:：\n]{1,40}[:：](?![/\d])"#, options: .regularExpression) != nil
+        let chat = name.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        if self == .message, !multipleAvatars, !memberPrefix,
+           !chat.isEmpty, chat == text.title {
+            return [text.body]
+        }
+        return [text.title, text.body]
+    }
+
     func format(_ sender: String?, _ message: String?) -> (title: String, body: String) {
         func clean(_ s: String?) -> String {
             (s ?? "").split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
