@@ -198,9 +198,16 @@ enum PreviewMode: Int, CaseIterable {
             (s ?? "").split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         }
         let name = self == .hidden ? "" : clean(sender)
-        let text = self == .message ? clean(message).replacingOccurrences(
+        var text = self == .message ? clean(message).replacingOccurrences(
             of: #"^未讀訊息\s*[:：]\s*"#, with: "", options: .regularExpression
         ) : ""
+        // Keep the sender in group previews when the title is the group name.
+        if !name.isEmpty, text.hasPrefix(name) {
+            let suffix = text.dropFirst(name.count).drop(while: { $0.isWhitespace })
+            if suffix.first == ":" || suffix.first == "：" {
+                text = String(suffix.dropFirst().drop(while: { $0.isWhitespace }))
+            }
+        }
         return (name.isEmpty ? "Messenger" : String(name.prefix(100)),
                 text.isEmpty ? "收到新訊息" : String(text.prefix(180)) + (text.count > 180 ? "…" : ""))
     }
