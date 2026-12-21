@@ -42,6 +42,10 @@ enum Policy {
 }
 
 extension Policy {
+    static func suppressNotification(_ target: URL?, main: URL?, bubble: URL?) -> Bool {
+        reading(target, page: main, focused: true) || reading(target, page: bubble, focused: true)
+    }
+
     static func reading(_ target: URL?, page: URL?, focused: Bool) -> Bool {
         guard focused, let target, let current = conversation(page?.absoluteString) else { return false }
         return target.lastPathComponent == current.lastPathComponent
@@ -66,6 +70,7 @@ struct Fallback {
         var sender: String?
         var snippet: String?
         var baseline: Int
+        var suppressed = false
         var delivered = false
         var update = false
     }
@@ -80,7 +85,7 @@ struct Fallback {
     // Full previews wait for the richest signal. Keep only a short-lived hash after delivery.
     mutating func preview(_ source: Source, at now: Date, target: URL? = nil,
                           title: String? = nil, snippet: String? = nil, baseline: Int = 0,
-                          web: Web? = nil) -> UUID? {
+                          web: Web? = nil, suppress: Bool = false) -> UUID? {
         ready = nil
         events.removeAll { $0.delivered && now.timeIntervalSince($0.at) > 12 }
         let sender = (source == .title ? title.flatMap(PreviewMode.senderFromTitle) : title)?
@@ -122,6 +127,7 @@ struct Fallback {
         if best == nil {
             events.append(Event(at: now, sources: [], target: target, title: nil, baseline: baseline))
         }
+        if suppress { events[i].suppressed = true }
         events[i].sources.insert(source)
         if let target { events[i].target = target }
         if let web { events[i].web = web }
@@ -142,7 +148,7 @@ struct Fallback {
 
     // Each signal can explain at most one event. Never merge different known chats.
     mutating func record(_ source: Source, at now: Date, target: URL? = nil,
-                         title: String? = nil, snippet: String? = nil, baseline: Int = 0) -> UUID? {
+                         title: String? = nil, snippet: String? = nil, baseline: Int = 0, suppress: Bool = false) -> UUID? {
         events.removeAll { $0.delivered && now.timeIntervalSince($0.at) > 3 }
         let index = events.firstIndex { e in
             guard !e.sources.contains(source), now.timeIntervalSince(e.at) <= 2 else { return false }
@@ -158,6 +164,7 @@ struct Fallback {
         if index == nil {
             events.append(Event(at: now, sources: [], target: target, title: title, baseline: baseline))
         }
+        if suppress { events[i].suppressed = true }
         events[i].sources.insert(source)
         if let target { events[i].target = target }
         if source == .title || events[i].title == nil { events[i].title = title }
@@ -177,6 +184,7 @@ struct Fallback {
         events[i].delivered = true
         let event = events[i]
         events[i].snippet = nil
+        if event.suppressed { return nil }
         if event.sources == [.count] && unread <= event.baseline { return nil }
         return event
     }

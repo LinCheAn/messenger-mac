@@ -251,6 +251,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func suppressNotification(_ s: Session, _ target: URL?) -> Bool {
+        let showingMain = s === current && window.isVisible && !window.isMiniaturized
+        return Policy.suppressNotification(target, main: showingMain ? s.webView.url : nil,
+                                           bubble: bubbles.expandedChat(for: s))
+    }
+
     func isUserLooking(at s: Session) -> Bool {
         s === current && NSApp.isActive && window.isVisible && window.isKeyWindow
     }
@@ -329,7 +335,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func enqueuePreview(_ s: Session, _ source: Fallback.Source, target: URL?, title: String?,
                         snippet: String?, baseline: Int = 0, web: Fallback.Web? = nil) {
         let pending = s.previews.preview(source, at: Date(), target: target, title: title,
-                                         snippet: snippet, baseline: baseline, web: web)
+                                         snippet: snippet, baseline: baseline, web: web,
+                                         suppress: suppressNotification(s, target))
         if let ready = s.previews.ready { sendPreview(s, ready) }
         guard let id = pending, s.previews.pending(id) else { return }
         Task { @MainActor [weak s] in
@@ -346,8 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func sendPreview(_ s: Session, _ id: UUID) {
         guard let e = s.previews.take(id, unread: s.unread),
-              e.web != nil || fallbackNotify, Policy.trustedPage(s.webView.url),
-              !Policy.reading(e.target, page: s.webView.url, focused: isUserLooking(at: s)) else { return }
+              e.web != nil || fallbackNotify, Policy.trustedPage(s.webView.url) else { return }
         dlog("preview sources=\(e.sources.map { String(describing: $0) }.sorted()) body=\(e.snippet != nil) update=\(e.update)")
         let send = {
             self.postNotification(session: s, id: e.web?.id ?? "", tag: e.web?.tag ?? "fallback",
@@ -370,13 +376,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return
         }
         guard fallbackNotify,
-              let id = s.fallback.record(source, at: Date(), target: target, title: title, snippet: snippet, baseline: baseline) else { return }
+              let id = s.fallback.record(source, at: Date(), target: target, title: title, snippet: snippet, baseline: baseline,
+                                         suppress: suppressNotification(s, target)) else { return }
         Task { @MainActor [weak s] in
             try? await Task.sleep(for: .seconds(2))
             guard let s, self.sessions[s.id] === s, !s.signingOut, self.fallbackNotify,
                   let event = s.fallback.take(id, unread: s.unread),
-                  Policy.trustedPage(s.webView.url),
-                  !Policy.reading(event.target, page: s.webView.url, focused: self.isUserLooking(at: s)) else { return }
+                  Policy.trustedPage(s.webView.url) else { return }
             self.postNotification(session: s, id: "", tag: "fallback", title: event.sender ?? "",
                                   body: event.snippet ?? "", iconURL: nil, target: event.target)
         }
@@ -432,14 +438,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return
         }
         _ = s.fallback.record(.web, at: Date(), target: target, title: d["title"] as? String)
-        if Policy.reading(target, page: s.webView.url, focused: isUserLooking(at: s)) { return }
         let icon = (d["icon"] as? String).flatMap { URL(string: $0) }
         postNotification(session: s,
                          id: d["id"] as? String ?? UUID().uuidString,
                          tag: d["tag"] as? String ?? "",
                          title: d["title"] as? String ?? "Messenger",
                          body: d["body"] as? String ?? "",
-                         iconURL: icon, target: Policy.conversation(d["target"] as? String))
+                         iconURL: icon, target: target)
     }
 
     /// Facebook alternates the tab title with e.g. "王小明 傳送了訊息給你" when a message arrives
@@ -463,7 +468,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func postNotification(session s: Session, id: String, tag: String, title: String, body: String, iconURL: URL?, target: URL? = nil, eventID: UUID? = nil, update: Bool = false) {
-        guard !s.signingOut else { return }
+        guard !s.signingOut, !suppressNotification(s, target) else { return }
         dlog("notification requested")
         let content = UNMutableNotificationContent()
         let mode = previewMode
@@ -492,6 +497,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 return
             }
             s.latest[identifier] = nil
+            if self.suppressNotification(s, target) {
+                if let attachment { try? FileManager.default.removeItem(at: attachment.url) }
+                return
+            }
             if self.previewMode.rawValue < mode.rawValue {
                 let reduced = self.previewMode.format(title, body)
                 content.title = reduced.title

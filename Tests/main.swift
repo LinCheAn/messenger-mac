@@ -294,3 +294,15 @@ for mode in [BubbleMode.off, .automatic, .pinned] {
     precondition(mode.accepts(pin: false, alreadyPinned: false) == (mode == .automatic))
 }
 print("Passed bubble mode tests")
+
+precondition(Policy.suppressNotification(a, main: a, bubble: b))
+precondition(Policy.suppressNotification(b, main: a, bubble: b))
+precondition(Policy.suppressNotification(a, main: nil, bubble: URL(string: page + "/messages/t/123")))
+precondition(!Policy.suppressNotification(a, main: b, bubble: nil))
+precondition(!Policy.suppressNotification(nil, main: a, bubble: b))
+var muted = Fallback()
+let pendingChat = muted.record(.count, at: now)!
+_ = muted.record(.row, at: now+1, target: a, suppress: true)
+precondition(muted.take(pendingChat, unread: 1) == nil)
+let mutedPreview = muted.preview(.web, at: now, target: b, suppress: true)!
+precondition(muted.take(mutedPreview, unread: 1) == nil)

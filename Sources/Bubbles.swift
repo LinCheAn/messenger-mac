@@ -165,6 +165,12 @@ final class ChatBubbles: NSObject {
         }
     }
 
+    func expandedChat(for session: Session) -> URL? {
+        guard let active, active.session === session, let chat,
+              chat.isVisible, !chat.isMiniaturized else { return nil }
+        return active.url
+    }
+
     func markRead(_ session: Session, _ url: URL) {
         for h in heads where h.session === session && h.url.lastPathComponent == url.lastPathComponent {
             h.unread = false
