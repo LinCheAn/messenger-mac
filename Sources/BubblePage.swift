@@ -4,10 +4,14 @@ import WebKit
 // Borderless panels need explicit keyboard focus for the WebKit composer.
 final class BubblePanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    func present() {
+        if NSApp.isActive { makeKeyAndOrderFront(nil) }
+        else { orderFrontRegardless() }
+    }
     override func performClose(_ sender: Any?) { close() }
 
     init() {
-        super.init(contentRect: NSMakeRect(0, 0, 560, 630), styleMask: .borderless,
+        super.init(contentRect: NSMakeRect(0, 0, 560, 630), styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         level = .floating

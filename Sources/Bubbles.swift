@@ -361,8 +361,7 @@ final class ChatBubbles: NSObject {
         h.unread = false
         refresh()
         layout()
-        NSApp.activate()
-        panel.makeKeyAndOrderFront(nil)
+        panel.present()
         let finish: (Bool) -> Void = { [weak self, weak panel, weak page, weak h] detected in
             guard let self, let panel, panel === self.chat, let page, let h,
                   self.active === h, h.page === page else { return }

@@ -13,11 +13,13 @@ struct BubbleWebKit {
         let web = page.web
         precondition(web.alphaValue == 0)
         let panel = BubblePanel()
-        precondition(panel.styleMask == .borderless && panel.canBecomeKey && !panel.isOpaque)
+        precondition(panel.styleMask == [.borderless, .nonactivatingPanel] && panel.canBecomeKey && !panel.isOpaque)
         precondition(panel.contentView?.layer?.masksToBounds == true && web.pageZoom == 1)
         web.frame = panel.contentView!.bounds
         panel.contentView?.addSubview(web)
-        panel.orderFront(nil)
+        let wasActive = NSApp.isActive
+        panel.present()
+        precondition(NSApp.isActive == wasActive)
         defer { panel.orderOut(nil) }
         try await load(page, "<main>Loading Facebook</main>", target)
         let early = await page.revealIfReady()
