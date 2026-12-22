@@ -89,7 +89,7 @@ final class BubblePage {
         web.alphaValue = 0
     }
 
-    // Warms the WebContent process locally; nothing remote loads until a head is clicked.
+    // Warms the WebContent process locally; nothing remote loads until a head is pinned or clicked.
     static func spare(store: WKWebsiteDataStore) -> BubblePage {
         let page = BubblePage(store: store)
         page.web.loadHTMLString("", baseURL: nil)
@@ -134,16 +134,39 @@ final class BubblePage {
                 finish(false)
             } catch { return }
         }
+        poll(for: .seconds(120)) { if $0 { finish(true) } }
+    }
+
+    // Loads a detached page to readiness. WebKit slows timers in hidden pages enough to stall
+    // the load, so lift that only until the chat is ready, opened or out of time.
+    func warm() {
+        endPresentation()
+        guard !ready else { return }
+        setTimerThrottling(false)
+        poll(for: .seconds(30)) { [weak self] _ in self?.setTimerThrottling(true) }
+    }
+
+    private func setTimerThrottling(_ enabled: Bool) {
+        let prefs = web.configuration.preferences
+        guard prefs.responds(to: NSSelectorFromString("_setHiddenPageDOMTimerThrottlingEnabled:")) else { return }
+        prefs.setValue(enabled, forKey: "hiddenPageDOMTimerThrottlingEnabled")
+    }
+
+    private func poll(for limit: Duration, done: @escaping (Bool) -> Void) {
+        let id = generation
         probe = Task { [weak self] in
             let begin = ContinuousClock.now
             while true {
                 guard let page = self, page.generation == id, !page.ready else { return }
                 if await page.revealIfReady() {
-                    if page.generation == id { finish(true) }
+                    if page.generation == id { done(true) }
                     return
                 }
                 let elapsed = ContinuousClock.now - begin
-                if elapsed > .seconds(120) { return }
+                if elapsed > limit {
+                    if page.generation == id { done(false) }
+                    return
+                }
                 let delay = elapsed < .seconds(1) ? 40 : elapsed < .seconds(5) ? 120 : 400
                 do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
             }
@@ -156,6 +179,7 @@ final class BubblePage {
         probe?.cancel()
         deadline = nil
         probe = nil
+        setTimerThrottling(true)
     }
 
     func revealIfReady() async -> Bool {

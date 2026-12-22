@@ -250,9 +250,12 @@ final class ChatBubbles: NSObject {
             }
             heads.append(h)
             rail.contentView?.addSubview(h)
-            prepareSpare(s)
+            if !pin { prepareSpare(s) }
         }
         h.pinned = h.pinned || pin
+        // A pinned chat is already open in the main window. Automatic heads stay unloaded
+        // until clicked, so an unread chat is never opened on the user's behalf.
+        if pin && h.page == nil { loadPage(h).warm() }
         h.unread = !pin && !(active === h && chat?.isKeyWindow == true)
         if let name = row["name"], !name.isEmpty { h.name = name }
         refresh()
@@ -371,24 +374,29 @@ final class ChatBubbles: NSObject {
         active = nil
     }
 
+    private func loadPage(_ h: Head) -> BubblePage {
+        let page = takeSpare(h.session)
+            ?? BubblePage(store: h.session.webView.configuration.websiteDataStore)
+        page.adopt(h.url)
+        h.page = page
+        page.web.customUserAgent = safariUA
+        page.web.navigationDelegate = app
+        page.web.uiDelegate = app
+        page.web.pageZoom = bubbleZoom
+        page.start()
+        return page
+    }
+
     fileprivate func toggle(_ h: Head) {
         h.dismissPreview()
         let same = active === h
         collapse()
         if same { return }
         if let page = h.page, !page.matches && !page.web.isLoading { h.page = nil }
-        let fresh = h.page == nil
-        let page = h.page ?? takeSpare(h.session)
-            ?? BubblePage(store: h.session.webView.configuration.websiteDataStore)
-        if fresh { page.adopt(h.url) }
-        h.page = page
-        let web = page.web
-        web.customUserAgent = safariUA
-        web.navigationDelegate = app
-        web.uiDelegate = app
-        web.pageZoom = bubbleZoom
         // Start the thread itself before building any UI.
-        if fresh { page.start() }
+        let page = h.page ?? loadPage(h)
+        let web = page.web
+        web.pageZoom = bubbleZoom
         let panel = BubblePanel()
         guard let container = panel.contentView else { return }
         let status = NSTextField(labelWithString: "正在載入對話…")

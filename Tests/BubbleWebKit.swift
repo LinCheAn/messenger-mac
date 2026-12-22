@@ -38,6 +38,7 @@ struct BubbleWebKit {
         web.removeFromSuperview()
         print("Passed timeout recovery without reveal and late success")
         try await testSpareInboxThenChat(panel, target)
+        try await testWarmDetached(target)
         try await testRemountedChat(panel, target)
         try await testReadOnlyAndStale(panel, target)
         for nested in [true, false] {
@@ -199,6 +200,38 @@ struct BubbleWebKit {
         let wrong = await other.revealIfReady()
         precondition(!wrong && other.web.alphaValue == 0)
         print("Passed spare pool, inbox grid then chat, hidden list before reveal and wrong thread")
+    }
+
+    static func testWarmDetached(_ target: URL) async throws {
+        // Chained timers stand in for a real page's startup; hidden-page throttling
+        // stretches this 0.4s chain well past the limit below.
+        let page = BubblePage(store: .nonPersistent(), target: target)
+        page.web.loadHTMLString("""
+        <main style="height:300px"></main><script>
+        let n = 0;
+        const step = () => {
+          if (++n < 20) return setTimeout(step, 20);
+          document.querySelector('main').innerHTML = '<div contenteditable="true" role="textbox"></div>';
+        };
+        step();
+        </script>
+        """, baseURL: target)
+        page.warm()
+        for _ in 0..<60 where !page.ready { try await Task.sleep(for: .milliseconds(50)) }
+        precondition(page.ready && page.web.window == nil, "Detached page did not load")
+        var results = [Bool]()
+        page.beginPresentation(widen: {}, finish: { results.append($0) })
+        precondition(results == [true], "Warm page did not open immediately")
+        page.endPresentation()
+        // Opening mid-load hands over to the presentation.
+        let early = BubblePage(store: .nonPersistent(), target: target)
+        early.warm()
+        early.beginPresentation(widen: {}, finish: { results.append($0) })
+        try await load(early, "<main style='height:300px'><div contenteditable='true' role='textbox'></div></main>", target)
+        for _ in 0..<60 where !early.ready { try await Task.sleep(for: .milliseconds(50)) }
+        precondition(early.ready && results == [true, true])
+        early.endPresentation()
+        print("Passed detached warm-up and opening during warm-up")
     }
 
     static func testRemountedChat(_ panel: NSPanel, _ target: URL) async throws {
