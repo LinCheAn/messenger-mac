@@ -119,6 +119,7 @@ final class ChatBubbles: NSObject {
     private var chat: NSPanel?
     private var active: Head?
     private let spares = SparePages()
+    private var openRequest = 0
     fileprivate var hidden: Bool { app.previewMode == .hidden }
     var previewEnabled: Bool {
         get { app.defaults.bool(forKey: "bubblePreview") }
@@ -250,13 +251,14 @@ final class ChatBubbles: NSObject {
             }
             heads.append(h)
             rail.contentView?.addSubview(h)
-            if !pin { prepareSpare(s) }
         }
         h.pinned = h.pinned || pin
         // A pinned chat is already open in the main window. Automatic heads stay unloaded
         // until clicked, so an unread chat is never opened on the user's behalf.
         if pin && h.page == nil { loadPage(h).warm() }
         h.unread = !pin && !(active === h && chat?.isKeyWindow == true)
+        // After marking it unread, so the shared page never parks on this chat.
+        if existing == nil && !pin { Task { await replenish(s) } }
         if let name = row["name"], !name.isEmpty { h.name = name }
         refresh()
         layout()
@@ -297,10 +299,26 @@ final class ChatBubbles: NSObject {
         layout()
     }
 
+    // Pinned chats keep their page; the others share one per account.
+    private func shareable(_ s: Session) -> [Head] {
+        heads.filter { $0.session === s && !$0.pinned && $0 !== active && $0.page?.canSwitch == true }
+    }
+
     private func prepareSpare(_ s: Session) {
         guard !s.signingOut, app.sessions[s.id] === s,
               heads.contains(where: { $0.session === s && $0.page == nil }) else { return }
-        spares.prepare(s, store: s.webView.configuration.websiteDataStore)
+        // Park only on the chat already open in the main window, and never on an unread one.
+        let open = Policy.conversation(s.webView.url?.absoluteString).flatMap { url in
+            heads.contains { $0.session === s && $0.unread && $0.url.lastPathComponent == url.lastPathComponent } ? nil : url
+        }
+        spares.prepare(s, store: s.webView.configuration.websiteDataStore, park: open, setup: configure)
+    }
+
+    private func configure(_ page: BubblePage) {
+        page.web.customUserAgent = safariUA
+        page.web.navigationDelegate = app
+        page.web.uiDelegate = app
+        page.web.pageZoom = bubbleZoom
     }
 
     private func takeSpare(_ s: Session) -> BubblePage? {
@@ -308,9 +326,15 @@ final class ChatBubbles: NSObject {
         // Replace it off the click path so the next first open is warm too.
         Task { @MainActor [weak self, weak s] in
             try? await Task.sleep(for: .milliseconds(1500))
-            if let self, let s { self.prepareSpare(s) }
+            if let self, let s { await self.replenish(s) }
         }
         return page
+    }
+
+    // A page that can be shared already serves the next chat, so keep no second one.
+    private func replenish(_ s: Session) async {
+        for h in shareable(s) where await h.page?.isClean() == true { return }
+        prepareSpare(s)
     }
 
     private func layout() {
@@ -364,27 +388,49 @@ final class ChatBubbles: NSObject {
     }
 
     private func collapse() {
+        openRequest += 1
         active?.page?.endPresentation()
         active?.page?.web.removeFromSuperview()
         if let chat {
             NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: chat)
             chat.orderOut(nil)
         }
+        let session = active?.session
         chat = nil
         active = nil
+        // If this chat kept a draft, the next one needs another page.
+        if let session { Task { await replenish(session) } }
     }
 
-    private func loadPage(_ h: Head) -> BubblePage {
-        let page = takeSpare(h.session)
+    @discardableResult
+    private func loadPage(_ h: Head, on reused: BubblePage? = nil) -> BubblePage {
+        let page = reused ?? takeSpare(h.session)
             ?? BubblePage(store: h.session.webView.configuration.websiteDataStore)
+        configure(page)
         page.adopt(h.url)
         h.page = page
-        page.web.customUserAgent = safariUA
-        page.web.navigationDelegate = app
-        page.web.uiDelegate = app
-        page.web.pageZoom = bubbleZoom
         page.start()
         return page
+    }
+
+    // Moves another chat's page here unless it holds a draft.
+    private func open(_ h: Head) {
+        let request = openRequest
+        Task { @MainActor in
+            for donor in shareable(h.session) where donor !== h {
+                guard let page = donor.page, await page.isClean() else { continue }
+                guard request == openRequest, heads.contains(where: { $0 === h }) else { return }
+                // The donor may have been pinned or have moved on during the check.
+                guard h.page == nil, donor.page === page, !donor.pinned, page.canSwitch else { continue }
+                donor.page = nil
+                loadPage(h, on: page)
+                present(h)
+                return
+            }
+            guard request == openRequest, heads.contains(where: { $0 === h }) else { return }
+            if h.page == nil { loadPage(h) }
+            present(h)
+        }
     }
 
     fileprivate func toggle(_ h: Head) {
@@ -394,14 +440,23 @@ final class ChatBubbles: NSObject {
         if same { return }
         if let page = h.page, !page.matches && !page.web.isLoading { h.page = nil }
         // Start the thread itself before building any UI.
-        let page = h.page ?? loadPage(h)
+        if h.page == nil { open(h) } else { present(h) }
+    }
+
+    private func present(_ h: Head) {
+        guard let page = h.page else { return }
         let web = page.web
         web.pageZoom = bubbleZoom
         let panel = BubblePanel()
         guard let container = panel.contentView else { return }
         let status = NSTextField(labelWithString: "正在載入對話…")
         status.textColor = .secondaryLabelColor
-        status.isHidden = page.ready && page.matches
+        // Switching usually finishes first, so do not flash the label.
+        status.isHidden = true
+        Task { @MainActor [weak page] in
+            try? await Task.sleep(for: .milliseconds(400))
+            if let page, !page.ready { status.isHidden = false }
+        }
         let retry = NSButton(title: "重新載入", target: self, action: #selector(reloadChat))
         let open = NSButton(title: "在主視窗開啟", target: self, action: #selector(openMain))
         let actions = NSStackView(views: [retry, open])
@@ -449,8 +504,10 @@ final class ChatBubbles: NSObject {
     @objc fileprivate func reloadChat() {
         guard let h = active else { return }
         collapse()
+        // A real reload: neither the old page nor another chat's.
         h.page = nil
-        toggle(h)
+        loadPage(h, on: BubblePage(store: h.session.webView.configuration.websiteDataStore))
+        present(h)
     }
 
     @objc fileprivate func openMain() {

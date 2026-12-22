@@ -46,15 +46,23 @@ private let readyProbeJS = """
 })()
 """
 
-// At most one warm, blank page per key (a session that has heads).
+// At most one unassigned page per key (a session that has heads).
 @MainActor
 final class SparePages {
     private var pages = [ObjectIdentifier: BubblePage]()
     var count: Int { pages.count }
 
-    func prepare(_ key: AnyObject, store: WKWebsiteDataStore) {
+    /// With a chat to park on, Messenger itself is loaded and later chats only need a switch.
+    func prepare(_ key: AnyObject, store: WKWebsiteDataStore, park: URL? = nil,
+                 setup: (BubblePage) -> Void = { _ in }) {
         let id = ObjectIdentifier(key)
-        if pages[id] == nil { pages[id] = BubblePage.spare(store: store) }
+        let page = pages[id] ?? BubblePage.spare(store: store)
+        pages[id] = page
+        guard let park, page.target == nil else { return }
+        setup(page)
+        page.adopt(park)
+        page.start()
+        page.warm()
     }
 
     func take(_ key: AnyObject, store: WKWebsiteDataStore) -> BubblePage? {
@@ -74,6 +82,12 @@ final class BubblePage {
     private(set) var target: URL?
     private(set) var ready = false
     private(set) var needsWideLayout = false
+    // Set from the start of a switch until the new chat is confirmed on screen.
+    private var switchStart: ContinuousClock.Instant?
+    private var clicked = false
+    private var switchable = false
+    /// Replaced by tests, which must not reach the network.
+    lazy var load: (URL) -> Void = { [unowned web] in web.load(URLRequest(url: $0)) }
     private var generation = 0
     private var deadline: Task<Void, Never>?
     private var probe: Task<Void, Never>?
@@ -82,7 +96,7 @@ final class BubblePage {
         self.target = target
         let config = WKWebViewConfiguration()
         config.websiteDataStore = store
-        config.userContentController.addUserScript(WKUserScript(source: compactJS() + "\n" + bubbleLayoutJS,
+        config.userContentController.addUserScript(WKUserScript(source: compactJS() + "\n" + bubbleLayoutJS + "\n" + chatSwitchJS,
             injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         web = WKWebView(frame: NSMakeRect(0,0,560,580), configuration: config)
         web.pageZoom = 1.0
@@ -98,17 +112,59 @@ final class BubblePage {
 
     var store: WKWebsiteDataStore { web.configuration.websiteDataStore }
 
+    /// Only a page showing its own confirmed chat may move to another one.
+    var canSwitch: Bool { ready && matches && switchStart == nil }
+
     func adopt(_ url: URL) {
         endPresentation()
+        switchable = canSwitch
+        switchStart = nil
         target = url
         ready = false
-        needsWideLayout = false
+        // The same Messenger page keeps needing the same layout.
+        if !switchable { needsWideLayout = false }
         web.alphaValue = 0
     }
 
     func start() {
         guard let target else { return }
-        web.load(URLRequest(url: target))
+        guard switchable else { fullLoad(); return }
+        switchable = false
+        let begin = ContinuousClock.now
+        switchStart = begin
+        clicked = false
+        Task { [weak self] in
+            let result = await self?.callSwitch("go", target.lastPathComponent) as? String
+            guard let self, self.switchStart == begin else { return }
+            switch result {
+            case "clicked": self.clicked = true
+            case "same": self.switchStart = nil
+            default: self.fullLoad()
+            }
+        }
+    }
+
+    private func fullLoad() {
+        switchStart = nil
+        if let target { load(target) }
+    }
+
+    private func callSwitch(_ name: String, _ id: String) async -> Any? {
+        try? await web.callAsyncJavaScript("return window.__mmSwitch?.\(name)(id)",
+                                           arguments: ["id": id], in: nil, contentWorld: .page)
+    }
+
+    /// False when the page holds unsent input, or does not answer in time.
+    func isClean() async -> Bool {
+        await withCheckedContinuation { done in
+            var pending: CheckedContinuation<Bool, Never>? = done
+            let answer: (Bool) -> Void = { pending?.resume(returning: $0); pending = nil }
+            Task { answer(await callSwitch("clean", "") as? Bool == true) }
+            Task {
+                try? await Task.sleep(for: .milliseconds(300))
+                answer(false)
+            }
+        }
     }
 
     var matches: Bool {
@@ -142,6 +198,9 @@ final class BubblePage {
     func warm() {
         endPresentation()
         guard !ready else { return }
+        // Messenger shows only the list at the narrow width, so a hidden page would never get ready.
+        needsWideLayout = true
+        web.setFrameSize(NSSize(width: 780, height: web.frame.height))
         setTimerThrottling(false)
         poll(for: .seconds(30)) { [weak self] _ in self?.setTimerThrottling(true) }
     }
@@ -158,6 +217,8 @@ final class BubblePage {
             let begin = ContinuousClock.now
             while true {
                 guard let page = self, page.generation == id, !page.ready else { return }
+                // Switches took under 0.7 s when measured; past this, load the chat the slow way.
+                if let begin = page.switchStart, .now - begin > .milliseconds(1500) { page.fullLoad() }
                 if await page.revealIfReady() {
                     if page.generation == id { done(true) }
                     return
@@ -186,12 +247,21 @@ final class BubblePage {
         guard let target, matches, let before = web.url else { return false }
         if ready { return true }
         let id = generation
+        if let begin = switchStart {
+            guard clicked else { return false }
+            let result = await callSwitch("arrived", target.lastPathComponent) as? String
+            guard generation == id, switchStart == begin else { return false }
+            // Before Messenger takes over its links, a click loads the page; do not load it twice.
+            if result == "reloaded" { switchStart = nil }
+            else if result != "switched" { return false }
+        }
         let reply = (try? await web.evaluateJavaScript(readyProbeJS)) as? String ?? ""
         // Discard results from an ended presentation or a document that navigated meanwhile.
         guard generation == id, !ready, self.target == target, web.url == before, matches else { return ready }
         guard let shown = URL(string: reply),
               Policy.reading(target, page: shown, focused: true) else { return false }
         ready = true
+        switchStart = nil
         web.alphaValue = 1
         return true
     }

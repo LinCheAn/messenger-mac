@@ -130,6 +130,60 @@ let bubbleLayoutJS = """
 """
 
 
+// Switches chats inside a loaded bubble page through Facebook's own router.
+let chatSwitchJS = """
+(() => {
+  if (location.protocol !== 'https:' || !\(Policy.hosts).includes(location.hostname)) return;
+  const id = p => p.match(/^\\/messages\\/(?:e2ee\\/)?t\\/(\\d{1,32})\\/?$/)?.[1] || '';
+  const tidy = t => (t || '').replace(/[\\u200b\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]/g, '').replace(/\\s+/g, ' ').trim();
+  const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const lists = '[role=log],[role=grid],[role=row]';
+  const composer = m => m?.querySelector('[contenteditable=true][role=textbox]');
+  const chat = () => [...document.querySelectorAll('main,[role=main]')].find(m => shown(m) && (composer(m) || m.querySelector('[role=log]')));
+  const nameOf = a => tidy((a.closest('[role=row],[role=listitem]') || a)
+    .querySelector('span[dir=auto],strong,bdi,[dir=auto] > span')?.textContent);
+  const history = m => m ? [...m.querySelectorAll('[dir=auto]')]
+    .filter(el => el.closest(lists) && !el.closest('[contenteditable],[role=navigation]') && tidy(el.textContent)) : [];
+  let old = [], name = '';
+  window.__mmSwitch = {
+    // Records what the outgoing chat shows, then lets the router handle the click.
+    go: target => {
+      if (id(location.pathname) === target) return 'same';
+      const link = [...document.links].find(a => a.origin === location.origin && id(a.pathname) === target && nameOf(a));
+      if (!link) return 'missing';
+      name = nameOf(link);
+      old = history(chat()).map(el => [el, tidy(el.textContent)]);
+      link.click();
+      return 'clicked';
+    },
+    // The URL changes while the outgoing chat is still on screen. Accept the new chat only once
+    // its name is in the header and nothing of the old history is left.
+    arrived: target => {
+      // A new document: the click became an ordinary page load, so nothing old can remain.
+      if (!name) return 'reloaded';
+      const m = chat();
+      if (!m || id(location.pathname) !== target || !history(m).length) return '';
+      if (old.some(([el, t]) => el.isConnected && tidy(el.textContent) === t)) return '';
+      const top = m.getBoundingClientRect().top;
+      if (![...m.querySelectorAll('h1,h2,h3,[role=heading],a,span')].some(el => tidy(el.textContent) === name && shown(el) &&
+          el.getBoundingClientRect().top - top < 90 && !el.closest(lists + ',[role=navigation]'))) return '';
+      old = [];
+      return 'switched';
+    },
+    // Anything uncertain counts as a draft, so the page stays with its chat.
+    clean: () => {
+      const m = chat(), input = composer(m);
+      if (!m) return false;
+      if (!input) return true;
+      if (tidy(input.innerText) || input.querySelector('img,video')) return false;
+      if ([...m.querySelectorAll('input[type=file]')].some(i => i.files.length)) return false;
+      let area = input;
+      while (area.parentElement && area.parentElement !== m && !area.parentElement.querySelector('[role=log],[role=grid]')) area = area.parentElement;
+      return !area.querySelector('[src^="blob:"],[style*="blob:"]');
+    }
+  };
+})();
+"""
 
 /// Replaces window.Notification so Facebook's web notifications are forwarded
 /// to the native app (WKWebView has no working Notification API of its own).
