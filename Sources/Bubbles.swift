@@ -1,32 +1,21 @@
 import Cocoa
 import WebKit
 
-@MainActor
-private func floatingPanel(_ size: NSSize) -> NSPanel {
-    let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
-                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    panel.level = .floating
-    panel.hidesOnDeactivate = false
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-    return panel
-}
-
 private final class Head: NSView {
     unowned let owner: ChatBubbles
     let session: Session
     let url: URL
     var name = ""
-    var multipleAvatars = false
     var page: BubblePage?
     var pinned = false
     var unread = false
-    var preview: NSPanel?
+    var preview: BubblePreview?
+    var previewTimer: Task<Void, Never>?
     var previewID: UUID?
 
     func dismissPreview() {
-        preview?.orderOut(nil)
+        previewTimer?.cancel()
+        preview?.dismiss()
         preview = nil
         previewID = nil
     }
@@ -149,70 +138,33 @@ final class ChatBubbles: NSObject {
                                                 sameSession: $0.session === session, expanded: $0 === active)
               }) else { return false }
         if update && (id == nil || h.previewID != id) { return false }
-        h.dismissPreview()
-        let lines = app.previewMode.bubbleLines(text, name: h.name, multipleAvatars: h.multipleAvatars)
-        let compact = lines.count == 1
-        let size = NSSize(width: min(300, frame.width - 88), height: compact ? 40 : 56)
-        let panel = floatingPanel(size)
-        let bounds = NSRect(origin: .zero, size: size)
-        let card = NSView(frame: bounds)
-        card.autoresizingMask = [.width, .height]
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView(frame: bounds)
-            glass.style = .clear
-            glass.appearance = NSAppearance(named: .aqua)
-            // A light tint keeps dark text readable even over dark windows.
-            card.wantsLayer = true
-            card.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.46).cgColor
-            card.layer?.cornerRadius = 22
-            card.layer?.cornerCurve = .continuous
-            glass.cornerRadius = 22
-            #if compiler(>=6.4)
-            if #available(macOS 27.0, *) { glass.effectIsInteractive = true }
-            #endif
-            glass.contentView = card
-            panel.contentView = glass
-        } else {
-            let blur = NSVisualEffectView(frame: bounds)
-            blur.material = .popover
-            blur.state = .active
-            blur.blendingMode = .behindWindow
-            blur.wantsLayer = true
-            blur.layer?.cornerRadius = 22
-            blur.layer?.cornerCurve = .continuous
-            blur.layer?.masksToBounds = true
-            blur.addSubview(card)
-            panel.contentView = blur
-        }
-        panel.hasShadow = false
-        for (i, value) in lines.enumerated() {
-            let label = NSTextField(labelWithString: value)
-            label.font = !compact && i == 0 ? .boldSystemFont(ofSize: 13) : .systemFont(ofSize: 13)
-            if #available(macOS 26.0, *) { label.textColor = NSColor(white: 0.08, alpha: 1) }
-            label.lineBreakMode = .byTruncatingTail
-            label.frame = NSMakeRect(18, compact ? 11 : (i == 0 ? 29 : 9), size.width - 36, 18)
-            card.addSubview(label)
-        }
-        let button = NSButton(title: "", target: h, action: #selector(Head.openPreview))
-        button.frame = card.bounds
-        button.isBordered = false
-        button.setAccessibilityLabel(lines.joined(separator: " "))
-        card.addSubview(button)
-        h.preview = panel
+        let preview = h.preview ?? BubblePreview(target: h, action: #selector(Head.openPreview))
+        preview.setLines(app.previewMode.bubbleLines(text, name: h.name), maxWidth: min(300, frame.width - 88))
+        h.preview = preview
         h.previewID = id
-        positionPreview(h)
-        panel.orderFrontRegardless()
-        Task { @MainActor [weak h, weak panel] in
+        preview.present(at: previewFrame(h, preview), fromLeft: left) { [weak self, weak h] in
+            // The bubbles may have moved during the animation.
+            if let self, let h { self.positionPreview(h) }
+        }
+        h.previewTimer?.cancel()
+        h.previewTimer = Task { @MainActor [weak h] in
             try? await Task.sleep(for: .seconds(5))
-            if let panel, h?.preview === panel { h?.dismissPreview() }
+            if !Task.isCancelled { h?.dismissPreview() }
         }
         return true
     }
 
+    private func previewFrame(_ head: Head, _ preview: BubblePreview) -> NSRect {
+        let size = preview.size
+        let x = left ? rail.frame.maxX + 8 : rail.frame.minX - size.width - 8
+        var y = rail.frame.minY + head.frame.midY - size.height / 2
+        if let f = screen?.visibleFrame { y = max(f.minY, min(y, f.maxY - size.height)) }
+        return NSRect(origin: NSPoint(x: x, y: y), size: size)
+    }
+
     private func positionPreview(_ head: Head) {
-        guard let panel = head.preview else { return }
-        let x = left ? rail.frame.maxX + 8 : rail.frame.minX - panel.frame.width - 8
-        panel.setFrameOrigin(NSPoint(x: x, y: rail.frame.minY + head.frame.midY - panel.frame.height / 2))
+        guard let preview = head.preview else { return }
+        preview.panel.setFrame(previewFrame(head, preview), display: true)
     }
 
     var mode: BubbleMode {
@@ -300,7 +252,6 @@ final class ChatBubbles: NSObject {
             rail.contentView?.addSubview(h)
             prepareSpare(s)
         }
-        if row["secondAvatar"]?.isEmpty == false { h.multipleAvatars = true }
         h.pinned = h.pinned || pin
         h.unread = !pin && !(active === h && chat?.isKeyWindow == true)
         if let name = row["name"], !name.isEmpty { h.name = name }
