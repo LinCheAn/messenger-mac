@@ -45,11 +45,21 @@ let bubbleLayoutJS = """
       max-width: none !important; max-height: none !important;
       min-width: 0 !important; min-height: 0 !important;
     }
+    [data-mm-skip] { display: none !important; }
   `;
   (document.head || document.documentElement).appendChild(style);
   const surfaces = new Set();
   let card = null;
+  // Messenger's keyboard shortcut past the list has nothing to skip here, and covers the chat title.
+  const skipLabel = /^(跳到主要內容|跳至主要內容|跳到主要内容|跳转到主要内容|Skip to main content)$/i;
+  function hideSkipButton() {
+    for (const el of document.querySelectorAll('button,a,[role=button],[role=link]')) {
+      if (skipLabel.test((el.getAttribute('aria-label') || el.textContent).trim()) &&
+          !el.closest('[role=log],[role=grid]')) el.setAttribute('data-mm-skip','');
+    }
+  }
   function fillEdges(chat) {
+    hideSkipButton();
     const next = new Set();
     const input = chat?.querySelector('[contenteditable=true],[role=textbox]');
     // Only flatten wrappers reaching all four edges. Leave the header, composer,

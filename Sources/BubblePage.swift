@@ -1,6 +1,12 @@
 import Cocoa
 import WebKit
 
+// Holds the focus while a bubble opens. If the panel picked the web view itself, WebKit would
+// focus the page's first control, which is one of Messenger's hidden "skip to" buttons.
+private final class BubbleSurface: NSView {
+    override var acceptsFirstResponder: Bool { true }
+}
+
 // Borderless panels need explicit keyboard focus for the WebKit composer.
 final class BubblePanel: NSPanel {
     override var canBecomeKey: Bool { true }
@@ -20,13 +26,14 @@ final class BubblePanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        let surface = NSView(frame: NSRect(origin: .zero, size: frame.size))
+        let surface = BubbleSurface(frame: NSRect(origin: .zero, size: frame.size))
         surface.wantsLayer = true
         surface.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         surface.layer?.cornerRadius = 16
         surface.layer?.cornerCurve = .continuous
         surface.layer?.masksToBounds = true
         contentView = surface
+        initialFirstResponder = surface
     }
 }
 

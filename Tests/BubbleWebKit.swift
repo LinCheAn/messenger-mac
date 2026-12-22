@@ -41,6 +41,8 @@ struct BubbleWebKit {
         try await testWarmDetached(target)
         try await testRemountedChat(panel, target)
         try await testReadOnlyAndStale(panel, target)
+        try await testSkipButton(panel, target)
+        try await testOpeningFocus(target)
         for nested in [true, false] {
             let page = BubblePage(store: .nonPersistent(), target: target)
             let web = page.web
@@ -316,6 +318,52 @@ struct BubbleWebKit {
         precondition(reopened == [true])
         page.endPresentation()
         print("Passed read-only history, stale deadline and in-flight invalidation tests")
+    }
+
+    static func testSkipButton(_ panel: NSPanel, _ target: URL) async throws {
+        let page = BubblePage(store: .nonPersistent(), target: target)
+        attach(page, panel)
+        defer { page.web.removeFromSuperview() }
+        let skip = "<div role='button' tabindex='0' class='skip'>跳到主要內容</div>"
+        try await load(page, """
+        <div id="top">\(skip)</div><main style="height:300px"><div role="button" id="call">Call</div>
+        <div role="log">Hi<div role="button" id="message">跳到主要內容</div></div>
+        <div contenteditable="true" role="textbox"></div></main>
+        """, target)
+        let revealed = await page.revealIfReady()
+        let state = "['.skip','#call','#message'].map(s => document.querySelector(s).offsetHeight > 0).join()"
+        let shown = try await page.web.evaluateJavaScript(state)
+        precondition(revealed && shown as? String == "false,true,true", "Skip button visible or another control hidden")
+        // Messenger may render it again later.
+        _ = try await page.web.evaluateJavaScript("document.querySelector('#top').innerHTML = \"\(skip)\"; 1")
+        let hidden = try await until(page.web, "document.querySelector('.skip').offsetHeight === 0")
+        precondition(hidden, "Skip button returned")
+        print("Passed hidden skip button, including after a re-render")
+    }
+
+    static func testOpeningFocus(_ target: URL) async throws {
+        // A preloaded page, opened twice as Bubbles.present does.
+        let page = BubblePage(store: .nonPersistent(), target: target)
+        try await load(page, """
+        <div role="button" tabindex="0" id="first">跳到訊息</div>
+        <main style="height:300px"><div role="log">Hi</div><div contenteditable="true" role="textbox" id="input"></div></main>
+        """, target)
+        let revealed = await page.revealIfReady()
+        precondition(revealed)
+        for expected in ["", "input"] {
+            let panel = BubblePanel()
+            attach(page, panel)
+            panel.makeKeyAndOrderFront(nil)
+            precondition(panel.isKeyWindow && panel.firstResponder !== page.web)
+            precondition(panel.makeFirstResponder(page.web))
+            try await Task.sleep(for: .milliseconds(300))
+            let focused = try await page.web.evaluateJavaScript("document.activeElement.id")
+            precondition(focused as? String == expected, "Opening focused \(focused ?? "nothing")")
+            _ = try await page.web.evaluateJavaScript("document.querySelector('#input').focus(); 1")
+            page.web.removeFromSuperview()
+            panel.orderOut(nil)
+        }
+        print("Passed opening without focusing a page button, and reopening with the composer focused")
     }
 
     static func testMainScrollbars(_ target: URL) async throws {
