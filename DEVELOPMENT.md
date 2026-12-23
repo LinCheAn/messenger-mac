@@ -8,10 +8,10 @@
 git clone https://github.com/LinCheAn/messenger-mac.git
 cd messenger-mac
 ./build.sh
-open build
+open build.noindex
 ```
 
-如果已經下載專案，直接在專案目錄執行最後兩行即可。每次建置都會清空並重建 `build/`。
+如果已經下載專案，直接在專案目錄執行最後兩行即可。每次建置都會清空並重建 `build.noindex/`。
 
 首次建置會下載並校驗 Sparkle 2.11.0，快取在 `.sparkle/`。
 
@@ -30,9 +30,9 @@ open build
 )
 ```
 
-工作流程優先採用 releases/v版本號.md，未提供時由 GitHub 產生說明，驗證簽章後同時發布 DMG 和 appcast.xml。正式版依標籤換算 CFBundleVersion，次版本號和修訂號各限三位數。本機測試可執行 `./package.sh`，將說明存到 `build/notes.txt` 後執行 `bash appcast.sh`。第一次含 appcast.xml 的正式版上線前，檢查更新可能會回報找不到清單。
+工作流程優先採用 releases/v版本號.md，未提供時由 GitHub 產生說明，驗證簽章後同時發布 DMG 和 appcast.xml。正式版依標籤換算 CFBundleVersion，次版本號和修訂號各限三位數。本機測試可執行 `./package.sh`，將說明存到 `build.noindex/notes.txt` 後執行 `bash appcast.sh`。第一次含 appcast.xml 的正式版上線前，檢查更新可能會回報找不到清單。
 
-執行 `./package.sh` 產生 `build/Messenger-arm64.dmg`。預設使用本機簽章。若已設定 Developer ID Application 憑證及 notarytool 鑰匙圈描述檔，請設定環境變數 `SIGN_IDENTITY` 和 `NOTARY_PROFILE` 再執行。
+執行 `./package.sh` 產生 `build.noindex/Messenger-arm64.dmg`。預設使用本機簽章。若已設定 Developer ID Application 憑證及 notarytool 鑰匙圈描述檔，請設定環境變數 `SIGN_IDENTITY` 和 `NOTARY_PROFILE` 再執行。
 
 推送格式為 `v1.0.0` 的版本標籤後，GitHub Actions 會執行測試、打包並建立 GitHub Release。預設發布未公證版本。若需公證，請在推送標籤前設定下列 Actions secrets，並將 Actions 變數 `APPLE_SIGNING` 設為 `true`。啟用後簽章或公證失敗會中止發布。
 

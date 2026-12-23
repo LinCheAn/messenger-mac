@@ -208,6 +208,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
             [empty(), bubblePreviewBox],
             [empty(), caption("預覽依照「通知內容」顯示。按主視窗的圖釘加入聊天室，最多 5 個。點泡泡展開或收合，拖到下方 × 移除。結束 App 後清空。")],
             [label("疑難排解："), button("打開診斷紀錄", #selector(AppDelegate.openLog), target: app)],
+            [label("版本："), versionLabel()],
         ])
         grid.column(at: 0).xPlacement = .trailing
         grid.rowAlignment = .firstBaseline
@@ -216,6 +217,14 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         for r in [3, 8] { grid.row(at: r).topPadding = 14 }   // group: notifications, tools
         for r in [2, 5, 7] { grid.row(at: r).topPadding = -4 } // captions sit under their control
         return padded(grid)
+    }
+
+    private func versionLabel() -> NSTextField {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let parts = [info["CFBundleShortVersionString"], info["BuildSource"]].compactMap { $0 as? String }
+        let field = caption(parts.joined(separator: " · "))
+        field.isSelectable = true
+        return field
     }
 
     private func label(_ text: String) -> NSTextField {

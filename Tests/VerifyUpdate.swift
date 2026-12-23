@@ -3,10 +3,10 @@ import CryptoKit
 
 enum ValidationError: Error { case invalidUpdate }
 
-let app = Bundle(path: "build/Messenger.app")!
+let app = Bundle(path: "build.noindex/Messenger.app")!
 let key = try Curve25519.Signing.PublicKey(rawRepresentation:
     Data(base64Encoded: app.infoDictionary!["SUPublicEDKey"] as! String)!)
-let data = try Data(contentsOf: URL(fileURLWithPath: "build/feed/appcast.xml"))
+let data = try Data(contentsOf: URL(fileURLWithPath: "build.noindex/feed/appcast.xml"))
 let xml = try XMLDocument(data: data)
 func field(_ path: String) throws -> String {
     guard let value = try xml.nodes(forXPath: path).first?.stringValue else {
@@ -14,7 +14,7 @@ func field(_ path: String) throws -> String {
     }
     return value
 }
-let dmg = try Data(contentsOf: URL(fileURLWithPath: "build/Messenger-arm64.dmg"))
+let dmg = try Data(contentsOf: URL(fileURLWithPath: "build.noindex/Messenger-arm64.dmg"))
 let version = app.infoDictionary!["CFBundleShortVersionString"] as! String
 let signature = try field("//enclosure/@*[local-name()='edSignature']")
 guard let sig = Data(base64Encoded: signature), key.isValidSignature(sig, for: dmg),

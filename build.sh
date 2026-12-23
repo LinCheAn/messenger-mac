@@ -1,14 +1,14 @@
 #!/bin/bash
-# Builds build/Messenger.app — needs Xcode Command Line Tools (xcode-select --install)
+# Builds build.noindex/Messenger.app (.noindex keeps it out of Spotlight) — needs Xcode Command Line Tools (xcode-select --install)
 set -euo pipefail
 cd "$(dirname "$0")"
 
-APP="build/Messenger.app"
+APP="build.noindex/Messenger.app"
 ARCH=arm64
 
 bash sparkle.sh
 sdk=.sparkle/2.11.0
-rm -rf build
+rm -rf build.noindex
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 framework="$APP/Contents/Frameworks/Sparkle.framework"
@@ -27,10 +27,16 @@ swiftc -O -target "${ARCH}-apple-macos14.0" \
   -F "$sdk" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks -o "$APP/Contents/MacOS/Messenger" Sources/*.swift
 
 cp Info.plist "$APP/Contents/Info.plist"
+# Shown in Settings, so builds that share a version number can be told apart.
+kind=本機建置
+if [[ -n ${RELEASE_VERSION:-} ]]; then kind=正式版; fi
+commit=$(git rev-parse --short HEAD 2>/dev/null || echo 未知來源)
+if [[ -n $(git status --porcelain -- Sources Info.plist build.sh icon.png 2>/dev/null) ]]; then commit+="（含未提交修改）"; fi
+plutil -insert BuildSource -string "$kind · $commit · $(date '+%Y-%m-%d %H:%M')" "$APP/Contents/Info.plist"
 
 if [ -f icon.png ]; then
   echo "▸ 產生圖示…"
-  ICONSET="build/AppIcon.iconset"
+  ICONSET="build.noindex/AppIcon.iconset"
   mkdir -p "$ICONSET"
   for s in 16 32 128 256 512; do
     sips -z $s $s icon.png --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
