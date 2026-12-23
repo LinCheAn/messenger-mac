@@ -43,6 +43,7 @@ struct BubbleWebKit {
         try await testReadOnlyAndStale(panel, target)
         try await testSkipButton(panel, target)
         try await testOpeningFocus(target)
+        try await testPhotoViewer(panel, target)
         for nested in [true, false] {
             let page = BubblePage(store: .nonPersistent(), target: target)
             let web = page.web
@@ -364,6 +365,42 @@ struct BubbleWebKit {
             panel.orderOut(nil)
         }
         print("Passed opening without focusing a page button, and reopening with the composer focused")
+    }
+
+    static func testPhotoViewer(_ panel: NSPanel, _ target: URL) async throws {
+        let page = BubblePage(store: .nonPersistent(), target: target)
+        attach(page, panel)
+        defer { page.web.removeFromSuperview() }
+        // Messenger keeps the chat mounted but hidden behind the viewer. Its card is 32 pt short by itself.
+        try await load(page, """
+        <style>
+        body { margin:0 } #chat { height:100vh } #card { height:calc(100vh - 32px) }
+        #tools { opacity:0; position:fixed; height:40px; top:calc((var(--header-height) - 40px) / 2) }
+        </style>
+        <div id="chat"><main id="card"><div role="log">Hi<div role="dialog" id="message">Photo</div></div>
+        <div contenteditable="true" role="textbox"></div></main></div><div id="viewer"></div>
+        """, target)
+        let revealed = await page.revealIfReady()
+        let filled = "document.querySelector('#card').getBoundingClientRect().height === innerHeight"
+        let before = try await until(page.web, filled)
+        precondition(revealed && before)
+        _ = try await page.web.evaluateJavaScript("""
+        document.querySelector('#chat').style.display = 'none';
+        document.querySelector('#viewer').innerHTML = '<div role="dialog"><div id="tools"><div role="button" aria-label="關閉">x</div></div></div>'; 1
+        """)
+        try await Task.sleep(for: .milliseconds(500))
+        let tools = try await page.web.evaluateJavaScript("""
+        (el => [el.getBoundingClientRect().top, getComputedStyle(el).opacity].join())(document.querySelector('#tools'))
+        """)
+        precondition(tools as? String == "8,1", "Close button is off screen or transparent")
+        // Read in the same turn: any later refill would already have shifted the history.
+        let after = try await page.web.evaluateJavaScript("""
+        document.querySelector('#viewer').innerHTML = '';
+        document.querySelector('#chat').style.display = '';
+        [\(filled), getComputedStyle(document.querySelector('#message')).getPropertyValue('--header-height').trim()].join()
+        """)
+        precondition(after as? String == "true,0px", "Chat was refilled after the viewer closed")
+        print("Passed photo viewer close button and unchanged chat layout after closing")
     }
 
     static func testMainScrollbars(_ target: URL) async throws {

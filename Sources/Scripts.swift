@@ -124,6 +124,9 @@ let bubbleLayoutJS = """
   };
   function update() {
     pending = false;
+    // The photo viewer hides the chat without unmounting it. Keep its layout: unfilling and refilling
+    // the window on return resizes the history, and WebKit then paints and scrolls it out of place.
+    if (card?.isConnected && !card.getClientRects().length) return;
     const chat = findChat();
     const composer = document.querySelector('[contenteditable=true][role=textbox]');
     if (chat && !restored) layoutChat(chat);
@@ -376,6 +379,11 @@ let bridgeJS = """
 let compactCSS = """
 div[role="banner"] { display: none !important; }
 :root, .__fb-light-mode, .__fb-dark-mode { --header-height: 0px !important; }
+/* The photo viewer centers its close button and toolbar in the top bar's height. */
+[role="dialog"]:not([role="log"] *) { --header-height: 56px !important; }
+/* Its own close button is transparent, because the hidden top bar draws the visible one. */
+[role="dialog"] > div:has(> [role="button"]:is([aria-label="關閉"], [aria-label="关闭"], [aria-label="Close"])) { opacity: 1 !important; }
+[role="dialog"]:not([role="log"] *) a[aria-label="Facebook"] { display: none !important; }
 """
 
 func compactJS() -> String {
